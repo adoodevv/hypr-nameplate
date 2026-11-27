@@ -43,6 +43,7 @@ extern "C" {
     fn tzset();
     fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
     fn mktime(tm: *mut Tm) -> i64;
+    fn strftime(s: *mut u8, max: usize, format: *const std::ffi::c_char, tm: *const Tm) -> usize;
     fn __libc_current_sigrtmin() -> c_int;
 }
 
@@ -136,6 +137,24 @@ pub fn local_time() -> Option<(u32, u32, u32)> {
             return None;
         }
         Some((tm.tm_wday as u32, tm.tm_hour as u32, tm.tm_min as u32))
+    }
+}
+
+/// Now, in local time, through the C library's strftime ("%A %H:%M").
+pub fn format_now(format: &str) -> Option<String> {
+    let fmt = std::ffi::CString::new(format).ok()?;
+    // SAFETY: tm is filled in by localtime_r before strftime reads it, and
+    // strftime writes at most buf.len() bytes, returning how many it wrote.
+    unsafe {
+        tzset();
+        let t = time(std::ptr::null_mut());
+        let mut tm: Tm = std::mem::zeroed();
+        if localtime_r(&t, &mut tm).is_null() {
+            return None;
+        }
+        let mut buf = [0u8; 256];
+        let n = strftime(buf.as_mut_ptr(), buf.len(), fmt.as_ptr(), &tm);
+        (n > 0).then(|| String::from_utf8_lossy(&buf[..n]).into_owned())
     }
 }
 

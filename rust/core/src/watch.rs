@@ -6,13 +6,14 @@
 //!
 //! | item                         | woken by                                         |
 //! |------------------------------|--------------------------------------------------|
-//! | clock, worldclock            | the start of each minute                         |
+//! | clock                        | the start of each minute (second, if it shows them) |
 //! | network                      | `ip monitor` (links and addresses), 5 s for signal strength |
 //! | sound, mic                   | `pactl subscribe` (PipeWire's change events)      |
 //! | media                        | `playerctl --follow`                             |
 //! | keyboard, monitor            | Hyprland's event socket                          |
 //! | awake, nightlight, recording, dnd | `nameplate refresh ITEM` from the script that toggles it |
 //! | battery, bluetooth           | a short tick (sysfs reads cost microseconds)     |
+//! | weather                      | a minute's tick; it fetches every 15 minutes     |
 //!
 //! Every item also follows the panels' open-panel file (the accent line under an
 //! icon) and refreshes on SIGUSR1, which `nameplate refresh` sends.
@@ -30,7 +31,7 @@ fn tick_seconds(name: &str) -> u64 {
         "network" | "bluetooth" => 5,
         "battery" => 15,
         "awake" | "nightlight" | "recording" | "dnd" => 30,
-        "sound" | "mic" | "media" => 60,
+        "sound" | "mic" | "media" | "weather" => 60,
         _ => 300,
     }
 }
@@ -46,7 +47,7 @@ pub fn run(name: &str) -> ! {
     spawn_open_panel_follower(tx.clone());
     spawn_ticker(tick_seconds(name), tx.clone());
     match name {
-        "clock" | "worldclock" => spawn_minute_ticker(tx.clone()),
+        "clock" => spawn_minute_ticker(tx.clone()),
         "network" => {
             spawn_line_follower("ip", &["monitor", "link", "address"], tx.clone(), |_| true)
         }
@@ -129,8 +130,14 @@ fn spawn_minute_ticker(tx: Sender<()>) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
-        let to_next_minute = 60_000 - (now.as_millis() % 60_000) as u64;
-        thread::sleep(Duration::from_millis(to_next_minute + 50));
+        // Every second while the clock shows seconds, else on the minute.
+        let step = if crate::clock::needs_seconds() {
+            1000
+        } else {
+            60_000
+        };
+        let to_next = step - (now.as_millis() % u128::from(step)) as u64;
+        thread::sleep(Duration::from_millis(to_next + 50));
         if tx.send(()).is_err() {
             return;
         }

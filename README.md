@@ -42,10 +42,18 @@ screensaver to GNOME. It doesn't use the PPA or install Hyprland.
 - **Screensaver:** your name in block letters, animated with
   [terminaltexteffects](https://github.com/ChrisBuilds/terminaltexteffects), after 2.5 idle minutes (GNOME and Hyprland).
 - **Lock screen:** like Omarchy's, a password field on your blurred wallpaper.
-- **Top bar:** workspaces, clock, world clock, weather, updates, toggles (night light, do not disturb, stay awake),
-  a tray behind a chevron, AI agent stats, Bluetooth, Wi-Fi, sound, display and battery. Each icon opens a small panel.
-  The world clock shows the places in `~/.config/nameplate/clocks`, one per line (`Europe/London` or
-  `Mum  America/Toronto`). The Bluetooth panel pairs, connects and forgets devices itself.
+- **Top bar:** workspaces, clock, world clock (the globe), weather, updates, toggles (night light, do not disturb,
+  stay awake), a tray behind a chevron, AI agent stats, Bluetooth, Wi-Fi, sound, display and battery. Each icon opens
+  a panel. The calendar, world clock, weather, Bluetooth and network panels are ports of Omarchy 4.5's own, laid out
+  and sized to match them:
+  - **Weather:** now, how it feels, wind and humidity, and the next three days. Click the place to search for another.
+  - **World clock** (Omarchy's Elsewhen): a card per city with its weather, its day and a strip of its daylight you
+    can drag to move every clock. "+ Add a city" finds towns as well as zones; click the line at the top to say
+    where you are.
+  - **Bluetooth:** searches while open; click to pair, connect or disconnect, point at a device to forget it.
+    Right-click the bar icon to switch the radio, which stays off after a reboot.
+  - **Network:** ping, rates and addresses, the Wi-Fi band, the DNS provider, and known and other networks.
+  - **Calendar:** ISO week numbers, the year's progress, Monday or Sunday first. Right-click the clock for other formats.
 - **Main menu** (<kbd>Super</kbd> + <kbd>Space</kbd>) laid out like Omarchy's: apps, appearance (theme, font, gaps, dock,
   animations, lock-screen blur), setup, a hardware menu, install and remove (apt, snaps, Flathub), updates with a
   Timeshift snapshot first, and power.
@@ -127,8 +135,8 @@ Developers can run `bash tests/smoke.sh`. It installs, reinstalls and uninstalls
   with their commands (`nameplate-shell wallpaper set|next|list|lock`,
   `nameplate-shell dock pinned|pin|unpin|autohide`).
 - The panels (`nameplate-shell panel KIND`, `rust/shell/src/panel`): the menu, app grid,
-  clipboard, emoji, wallpaper and theme pickers, and the bar's panels (calendar and media,
-  weather, agents, display, sound, Wi-Fi, Bluetooth, power). A background copy started at
+  clipboard, emoji, wallpaper and theme pickers, and the bar's panels (calendar, world clock,
+  weather, media, agents, display, sound, network, Bluetooth, power). A background copy started at
   login keeps them ready, so a click opens one at once.
 - `nameplate-agents` (`rust/agents`, serde and a bundled SQLite): the agents panel's usage
   stats from Claude Code, Grok, Muse and OpenCode history.
@@ -143,7 +151,9 @@ libgtk-layer-shell-dev`) and builds them into `~/.config/nameplate/bin`; the des
 optional wallpapers, which are downloaded from its repository and not included here. This project isn't
 affiliated with Omarchy. Also [Hyprland](https://hypr.land), [cpiber/hyprland-ppa](https://github.com/cpiber/hyprland-ppa),
 [terminaltexteffects](https://github.com/ChrisBuilds/terminaltexteffects), Waybar, fuzzel, mako, Alacritty,
-Starship and Nerd Fonts. For the full Omarchy on Ubuntu, see [hvpaiva/omarchy-ubuntu](https://github.com/hvpaiva/omarchy-ubuntu).
+Starship and Nerd Fonts. The world clock is a port of Omarchy's Elsewhen by Jason Fried (MIT), with its greetings
+and city tables; its coastlines are [Natural Earth](https://www.naturalearthdata.com)'s (public domain). Weather from
+[Open-Meteo](https://open-meteo.com) and [wttr.in](https://wttr.in). For the full Omarchy on Ubuntu, see [hvpaiva/omarchy-ubuntu](https://github.com/hvpaiva/omarchy-ubuntu).
 
 ## License
 

@@ -6,9 +6,11 @@
 pub mod bar;
 pub mod battery;
 pub mod clock;
+pub mod elsewhen;
 pub mod ffi;
 pub mod json;
 pub mod keys;
 pub mod sys;
 pub mod watch;
+pub mod weather;
 pub mod window;

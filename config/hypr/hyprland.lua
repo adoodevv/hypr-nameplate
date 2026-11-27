@@ -45,6 +45,9 @@ hl.on("hyprland.start", function()
   hl.exec_cmd("wl-paste --type image --watch cliphist store")
   hl.exec_cmd("playerctld daemon")   -- lets the bar control whichever player was used last
   hl.exec_cmd("systemctl --user start hyprpolkitagent")
+  -- GNOME Settings' Bluetooth page talks to gsd-rfkill, which only a GNOME
+  -- session starts; without it the page says "No Bluetooth Found"
+  hl.exec_cmd("sh -c '[ -x /usr/libexec/gsd-rfkill ] && exec /usr/libexec/gsd-rfkill'")
 end)
 
 -----------------------
@@ -270,12 +273,12 @@ hl.bind(mod .. " + CTRL + O", hl.dsp.exec_cmd(bin .. "nameplate-shell panel menu
 hl.bind(mod .. " + CTRL + H", hl.dsp.exec_cmd(bin .. "nameplate-shell panel menu setup/hardware"))
 hl.bind(mod .. " + CTRL + period", hl.dsp.exec_cmd(bin .. "transcode"))
 hl.bind(mod .. " + CTRL + ALT + D", hl.dsp.exec_cmd(bin .. "nameplate-shell panel calendar"))
-hl.bind(mod .. " + CTRL + ALT + E", hl.dsp.exec_cmd(bin .. "nameplate-shell panel calendar clock"))
+hl.bind(mod .. " + CTRL + ALT + E", hl.dsp.exec_cmd(bin .. "nameplate-shell panel worldclock"))
 hl.bind(mod .. " + SHIFT + T", hl.dsp.exec_cmd("alacritty --class nameplate-float --title Activity -e btop"))
 
--- SUPER + CTRL + 1..9: the bar's panels, left to right (menu, calendar, weather,
--- agents, Bluetooth, sound, network, display, power), like Omarchy's
-for i, kind in ipairs({ "menu", "calendar", "weather", "agents", "bluetooth", "sound", "wifi", "display", "power" }) do
+-- SUPER + CTRL + 1..9: the panels in the bar's right section, left to right
+-- (agents, Bluetooth, network, sound, display, power), as Omarchy 4.5 counts them
+for i, kind in ipairs({ "agents", "bluetooth", "wifi", "sound", "display", "power" }) do
   hl.bind(mod .. " + CTRL + " .. i, hl.dsp.exec_cmd(bin .. "nameplate-shell panel " .. kind))
 end
 

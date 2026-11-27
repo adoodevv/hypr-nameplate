@@ -69,6 +69,7 @@ pub fn item(name: &str) -> Option<Item> {
         "monitor" => monitor().open_when("display", ""),
         "clock" => clock(),
         "worldclock" => worldclock(),
+        "weather" => weather(),
         "awake" => awake(),
         "nightlight" => nightlight(),
         "dnd" => dnd(),
@@ -83,7 +84,7 @@ pub fn item(name: &str) -> Option<Item> {
 }
 
 pub const NAMES: &str =
-    "logo power network bluetooth battery monitor clock worldclock awake nightlight dnd recording mic sound media keyboard updates";
+    "logo power network bluetooth battery monitor clock worldclock weather awake nightlight dnd recording mic sound media keyboard updates";
 
 /// The Waybar signal each item listened on before it could watch for itself.
 /// `nameplate refresh` still sends it, for a bar config that runs items once.
@@ -348,32 +349,18 @@ fn clock() -> Item {
     Item::new(&crate::clock::now_text(), "", &[]).open_when("calendar", "")
 }
 
-/// The places in ~/.config/nameplate/clocks with their times ("London 14:05"),
-/// before the weather like Omarchy's world clocks: the first three on the bar,
-/// all of them in the tooltip. Hidden without any. A click opens the calendar
-/// at the world clock.
-fn worldclock() -> Item {
-    let places = crate::clock::world(&sys::read(sys::app_dir().join("clocks")).unwrap_or_default());
-    if places.is_empty() {
-        return Item::hidden();
+/// The weather's icon alone, like Omarchy's; hidden until there is a reading.
+/// Fetched again every 15 minutes (`nameplate weather` keeps the reading).
+fn weather() -> Item {
+    match crate::weather::report(false) {
+        Some(r) if !r.icon().is_empty() => Item::new(r.icon(), "", &[]).open_when("weather", ""),
+        _ => Item::hidden(),
     }
-    let bar: Vec<String> = places
-        .iter()
-        .take(3)
-        .map(|(name, time, _)| format!("{name} {time}"))
-        .collect();
-    let tip: Vec<String> = places
-        .iter()
-        .map(|(name, time, day)| {
-            let when = match day {
-                1 => "  tomorrow",
-                -1 => "  yesterday",
-                _ => "",
-            };
-            format!("{name}  {time}{when}")
-        })
-        .collect();
-    Item::new(&bar.join("   "), &tip.join("\n"), &[]).open_when("calendar", "clock")
+}
+
+/// Omarchy's world clock: a globe; a click opens the clocks (the worldclock panel).
+fn worldclock() -> Item {
+    Item::new("\u{f01e7}", "World clock", &[]).open_when("worldclock", "")
 }
 
 // --------------------------------------------------------- toggles (lit/off) --

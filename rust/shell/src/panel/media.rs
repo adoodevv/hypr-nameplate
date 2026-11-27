@@ -26,7 +26,6 @@ struct Snapshot {
 
 pub struct Media {
     root: gtk::Box,
-    compact: bool,
     empty: gtk::Box,
     info: gtk::Box,
     title: gtk::Label,
@@ -46,7 +45,7 @@ pub struct Media {
 }
 
 impl Media {
-    pub fn new(compact: bool) -> Rc<Self> {
+    pub fn new() -> Rc<Self> {
         let root = vbox(6);
         let empty = vbox(4);
         empty.pack_start(
@@ -70,9 +69,6 @@ impl Media {
         root.pack_start(&empty, false, false, 0);
 
         let info = vbox(6);
-        if compact {
-            info.pack_start(&separator(), false, false, 4);
-        }
         let title = label("", &["np-title"]);
         let artist = label("", &[]);
         for l in [&title, &artist] {
@@ -128,7 +124,6 @@ impl Media {
             root.pack_start(&info, false, false, 0);
             Media {
                 root,
-                compact,
                 empty,
                 info,
                 title,
@@ -247,7 +242,7 @@ impl Media {
     fn show(self: &Rc<Self>, snap: Snapshot) {
         *self.player.borrow_mut() = snap.player;
         let playing = snap.metadata.is_some();
-        self.empty.set_visible(!playing && !self.compact);
+        self.empty.set_visible(!playing);
         self.info.set_visible(playing);
         let Some(text) = snap.metadata else {
             return;
@@ -342,12 +337,6 @@ impl Panel for Media {
     }
     fn shown(self: Rc<Self>) {
         self.refresh_now();
-    }
-}
-
-impl Media {
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
     }
 }
 

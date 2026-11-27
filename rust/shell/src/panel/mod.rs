@@ -19,11 +19,12 @@ mod display;
 mod emoji;
 mod media;
 mod menu;
+mod network;
 mod pickers;
 mod power;
 mod sound;
 mod weather;
-mod wifi;
+mod worldclock;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -41,6 +42,7 @@ use std::time::Duration;
 /// Every panel.
 const KINDS: &[&str] = &[
     "calendar",
+    "worldclock",
     "media",
     "sound",
     "wifi",
@@ -272,6 +274,19 @@ fn install_css() {
     ] {
         css.push_str(&format!("@define-color {name} {};\n", color(key)));
     }
+    // Omarchy 4.5 dims text with Qt.darker(foreground, f): the colour scaled by 1/f.
+    for (name, f) in [
+        ("om_dim14", 1.4),
+        ("om_dim15", 1.5),
+        ("om_dim155", 1.55),
+        ("om_dim16", 1.6),
+        ("om_dim21", 2.1),
+    ] {
+        css.push_str(&format!(
+            "@define-color {name} {};\n",
+            darker(&color("foreground"), f)
+        ));
+    }
     let font = sys::read(sys::app_dir().join("font"))
         .map(|f| f.trim().replace('"', ""))
         .filter(|f| !f.is_empty())
@@ -302,17 +317,30 @@ fn install_css() {
     }
 }
 
+/// Qt's `darker(color, factor)`: the value (in HSV) divided by the factor,
+/// which for RGB is every channel scaled alike.
+pub fn darker(hex: &str, factor: f64) -> String {
+    let (r, g, b) = sys::rgb(hex);
+    let ch = |v: f64| ((v / factor) * 255.0).round().clamp(0.0, 255.0) as u8;
+    format!("#{:02x}{:02x}{:02x}", ch(r), ch(g), ch(b))
+}
+
 // ------------------------------------------------------------- the panels --
+
+/// Omarchy 4.5's popup padding (14) and its 2px border, which GTK draws
+/// inside the window's edge rather than around it.
+pub const OM_PADDING: u32 = 16;
 
 /// Where a panel sits.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Anchor {
     /// Under the bar, at the right (the bar's panels).
     Right,
-    /// Under the bar, in the middle (the calendar, under the clock).
-    Top,
     /// In the middle of the screen (app grid, clipboard, menus).
     Middle,
+    /// Under the bar, centred on the item clicked (Omarchy 4.5's popups);
+    /// opened from the keyboard, in the middle of the screen's top.
+    Under,
 }
 
 /// One kind of panel. It builds its content into `root()`.
@@ -372,14 +400,15 @@ fn build(kind: &str, route: Option<&str>) -> Option<Rc<dyn Panel>> {
     Some(match kind {
         "clipboard" => clipboard::Clipboard::new(),
         "apps" => apps::Apps::new(),
-        "calendar" => calendar::Calendar::new(route == Some("clock")),
-        "media" => media::Media::new(false),
+        "calendar" => calendar::Calendar::new(),
+        "media" => media::Media::new(),
         "power" => power::Power::new(),
         "sound" => sound::Sound::new(),
-        "wifi" => wifi::Wifi::new(),
+        "wifi" => network::Network::new(),
         "bluetooth" => bluetooth::Bluetooth::new(),
         "emoji" => emoji::Emoji::new(),
         "weather" => weather::Weather::new(),
+        "worldclock" => worldclock::WorldClock::new(),
         "agents" => agents::Agents::new(),
         "display" => display::Display::new(route),
         "wallpapers" => pickers::Picker::wallpapers(),
@@ -441,6 +470,14 @@ fn open(kind: &str, route: Option<&str>, mark_x: Option<i32>) {
     if panel.anchor() == Anchor::Right {
         win.set_anchor(Edge::Right, true);
         win.set_layer_shell_margin(Edge::Right, 10);
+    }
+    if let (Anchor::Under, Some(x), Some(m)) = (panel.anchor(), mark_x, &monitor) {
+        // Centred on the click, kept 5px inside the screen (Omarchy's cardOrigin).
+        let g = m.geometry();
+        let card = panel.width() + 2 * panel.padding() as i32; // the border is inside the padding
+        let left = (x - g.x() - card / 2).min(g.width() - card - 5).max(5);
+        win.set_anchor(Edge::Left, true);
+        win.set_layer_shell_margin(Edge::Left, left);
     }
     win.set_keyboard_mode(KeyboardMode::Exclusive);
     windows.push(win.clone());
@@ -653,6 +690,23 @@ pub fn vbox(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
 }
 
+/// Make a label as wide as its glyph draws. Nerd Font icons ink past their
+/// advance, which Pango lays out by; Qt's text items in Omarchy's shell take
+/// the drawn width, so the gap after an icon matches only when sized to ink.
+pub fn fit_ink(l: &gtk::Label) {
+    let measure = |l: &gtk::Label| {
+        let Some(layout) = l.layout() else {
+            return;
+        };
+        let (ink, logical) = layout.pixel_extents();
+        let right = ink.x() + ink.width();
+        l.set_size_request(if right > logical.width() { right } else { -1 }, -1);
+    };
+    measure(l);
+    // Again once its style (and so its font size) is known.
+    l.connect_style_updated(measure);
+}
+
 /// A full-width clickable row: icon, text, and optional right-hand text.
 pub fn row(icon: &str, text: &str, right: &str, on_click: impl Fn() + 'static) -> gtk::Button {
     let b = gtk::Button::new();
@@ -760,26 +814,13 @@ pub fn notify(title: &str, body: &str) {
 /// Nerd Font icons the panels use.
 pub mod icon {
     pub const CHECK: &str = "\u{f012c}";
-    /// Wi-Fi signal from none to full.
-    pub const WIFI: [&str; 5] = [
-        "\u{f092f}",
-        "\u{f091f}",
-        "\u{f0922}",
-        "\u{f0925}",
-        "\u{f0928}",
-    ];
-    pub const LOCK: &str = "\u{f033e}";
-    pub const BLUETOOTH: &str = "\u{f00af}";
-    pub const BLUETOOTH_CONNECTED: &str = "\u{f00b1}";
     pub const PLUS: &str = "\u{f0415}";
-    pub const UNLINK: &str = "\u{f0338}";
     /// Volume low, medium, high.
     pub const VOLUME: [&str; 3] = ["\u{f057f}", "\u{f0580}", "\u{f057e}"];
     pub const MUTE: &str = "\u{f0581}";
     pub const SPEAKER: &str = "\u{f04c3}";
     pub const HEADPHONES: &str = "\u{f02cb}";
     pub const MIXER: &str = "\u{f066a}";
-    pub const REFRESH: &str = "\u{f0450}";
     pub const COG: &str = "\u{f0493}";
     pub const PREV: &str = "\u{f04ae}";
     pub const NEXT: &str = "\u{f04ad}";
@@ -807,7 +848,6 @@ pub mod icon {
     pub const CLIP: &str = "\u{f0147}";
     pub const IMAGE: &str = "\u{f02e9}";
     pub const TRASH: &str = "\u{f0a7a}";
-    pub const CLOSE: &str = "\u{f0156}";
 }
 
 #[cfg(test)]

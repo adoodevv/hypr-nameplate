@@ -1,0 +1,36 @@
+#!/bin/bash
+# Turn Bluetooth on or off and have it stay that way after a reboot, as
+# Omarchy's omarchy-bluetooth-power does: the rfkill soft block is the state
+# (systemd-rfkill restores it at boot), and BlueZ follows it.
+#   bluetooth-power on|off|toggle      (the bar's Bluetooth icon: right-click toggles)
+
+powered() {
+  for c in $(timeout 2s bluetoothctl list 2>/dev/null | awk '{print $2}'); do
+    [[ $(timeout 2s bluetoothctl show "$c" 2>/dev/null) == *"Powered: yes"* ]] && return 0
+  done
+  return 1
+}
+
+wait_powered() {
+  local deadline=$((SECONDS + 2))
+  until powered; do
+    ((SECONDS < deadline)) || return 1
+    sleep 0.2
+  done
+}
+
+on() {
+  rfkill unblock bluetooth
+  wait_powered && return 0
+  # An adapter powered down without a block needs asking directly.
+  timeout 5s bluetoothctl power on >/dev/null 2>&1
+  wait_powered
+}
+
+case "${1:-toggle}" in
+  on) on ;;
+  off) rfkill block bluetooth ;;
+  toggle) if powered; then rfkill block bluetooth; else on; fi ;;
+  *) echo "usage: bluetooth-power on|off|toggle" >&2; exit 1 ;;
+esac
+"$(dirname "$0")/nameplate" refresh bluetooth 2>/dev/null || true

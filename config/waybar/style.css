@@ -38,7 +38,7 @@ tooltip {
 
 /* Every icon item: a 13px glyph centred in a 27px slot */
 #custom-logo, #custom-agents, #custom-bluetooth, #custom-network, #custom-sound,
-#custom-monitor, #custom-battery, #custom-weather, #custom-updates,
+#custom-monitor, #custom-battery, #custom-updates,
 #custom-tray-chevron, #custom-media {
   font-size: 13px;
   min-width: 27px;
@@ -46,8 +46,8 @@ tooltip {
 }
 
 /* Keyboard layout: a short text label, not an icon (Omarchy's caption size) */
-/* World clock: plain text like the clock, a little dimmer */
-#custom-worldclock { padding: 0 8px; opacity: 0.8; }
+/* Omarchy's world clock and weather sit in its narrower 21px status slot */
+#custom-worldclock, #custom-weather { font-size: 13px; min-width: 21px; padding: 0; }
 
 #custom-keyboard-layout {
   font-size: 10px;

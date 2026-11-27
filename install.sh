@@ -12,7 +12,7 @@ BASE_PKGS="alacritty pipx curl fontconfig xz-utils"
 CORE_PKGS="hyprland hyprlock hypridle waybar xdg-desktop-portal-hyprland"
 # Building the Rust programs (rust/): the bar items, keys, wallpaper, dock and agents stats
 RUST_DEV_PKGS="cargo pkg-config libgtk-3-dev libgtk-layer-shell-dev"
-EXTRA_PKGS="$RUST_DEV_PKGS hyprsunset hyprpicker tesseract-ocr ffmpeg btop jq zenity fzf cliphist wf-recorder fonts-noto-color-emoji webp-pixbuf-loader power-profiles-daemon upower hyprpolkitagent fuzzel mako-notifier swaybg brightnessctl playerctl grim slurp wl-clipboard pavucontrol libnotify-bin"
+EXTRA_PKGS="$RUST_DEV_PKGS hyprsunset hyprpicker tesseract-ocr ffmpeg btop jq zenity fzf cliphist wf-recorder fonts-noto-color-emoji webp-pixbuf-loader power-profiles-daemon upower hyprpolkitagent fuzzel mako-notifier swaybg brightnessctl playerctl grim slurp wl-clipboard pavucontrol libnotify-bin qrencode"
 export PATH="$BIN:$PATH"
 
 NAME="$(cat "$APP/name" 2>/dev/null)"   # the name from the last install, if any
@@ -278,7 +278,7 @@ done
 for f in agents wallpaper dock battery-watch bar-status sound-status dnd-status media-status \
          recording-status media-button osd browser keyboard-layout workspace-layout \
          window-width window-pop window-minimize window-close-all panel \
-         audio-menu bluetooth-menu display-menu power-menu wifi-menu; do
+         audio-menu bluetooth-menu display-menu power-menu wifi-menu weather; do
   rm -f "$APP/bin/$f"
 done
 

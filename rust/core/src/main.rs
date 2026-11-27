@@ -1,6 +1,6 @@
 //! `nameplate`: the command-line half of hypr-nameplate's Rust programs.
 
-use nameplate::{bar, battery, keys, watch, window};
+use nameplate::{bar, battery, keys, watch, weather, window};
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -15,7 +15,9 @@ const USAGE: &str = "usage:
   nameplate window minimize|pop|close-all|width save|width restore
   nameplate layout [back | current [WORKSPACE] | set MODE]
   nameplate keyboard cycle
-  nameplate browser [--private]";
+  nameplate browser [--private]
+  nameplate clock next-format       the bar clock's next format (its right-click)
+  nameplate weather [refresh | status | where [NAME [LAT,LON] | --clear]]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -64,6 +66,15 @@ fn main() -> ExitCode {
         ["keyboard", "cycle"] => {
             window::keyboard_cycle();
             Ok(())
+        }
+        ["clock", "next-format"] => {
+            let r = nameplate::clock::next_format().map_err(|e| e.to_string());
+            watch::refresh(&["clock"]);
+            r
+        }
+        ["weather", rest @ ..] => {
+            let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+            weather::cli(&rest)
         }
         ["browser"] => window::browser(false),
         ["browser", "--private"] => window::browser(true),

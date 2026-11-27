@@ -123,3 +123,102 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
 .np-popup progressbar.np-meter trough { background-color: @selection; min-height: 6px; border: none; border-radius: 3px; }
 .np-popup progressbar.np-meter progress { background-color: @fg; min-height: 6px; border: none; border-radius: 3px; }
 .np-popup progressbar.np-meter text { font-size: 0; }
+
+/* ---- Omarchy 4.5's panel look (its Style tokens at the default 12px base),
+   for the panels ported from its shell: weather, world clock, calendar,
+   Bluetooth and network. Pixel sizes, as Qt draws them. ---- */
+.om label { font-size: 12px; }
+.om .om-caption { font-size: 10px; }
+.om .om-body-small, .om .om-caption-small { font-size: 11px; }
+.om .om-body { font-size: 12px; }
+.om .om-subtitle { font-size: 13px; }
+.om .om-title { font-size: 14px; }
+.om .om-heading { font-size: 16px; }
+.om .om-display { font-size: 24px; }
+.om .om-display-large { font-size: 28px; }
+.om .om-caption-small { color: @om_dim15; letter-spacing: 1px; }
+.om .om-spaced { letter-spacing: 1px; }
+.om .om-italic { font-style: italic; }
+.om .om-bold { font-weight: bold; }
+.om .om-dim14, .om .om-dim14 label { color: @om_dim14; }
+.om .om-dim15, .om .om-dim15 label { color: @om_dim15; }
+.om .om-dim16 { color: @om_dim16; }
+.om .om-accent { color: @accent; }
+.om .om-hairline { background-color: alpha(@fg, 0.12); min-height: 1px; }
+/* 5px below centre without growing the row (Qt's verticalCenterOffset) */
+.om .om-hero-icon { font-size: 64px; margin-top: 5px; margin-bottom: -5px; }
+.om .om-hero-temp { font-size: 56px; font-weight: bold; }
+/* Omarchy's TextField: 10x7 padding, faint fill, 1px border that brightens on focus */
+.om entry.om-field {
+  font-size: 12px; padding: 7px 10px; min-height: 0;
+  background-color: alpha(@fg, 0.04); border: 1px solid alpha(@fg, 0.4); color: @fg;
+}
+.om entry.om-field:hover, .om entry.om-field:focus { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
+.om entry.om-field image { color: @om_dim16; }
+.om button.om-clear { padding: 0; min-width: 18px; min-height: 18px; }
+.om button.om-clear label { font-size: 11px; color: @om_dim14; }
+.om button.om-clear:hover { background-color: alpha(@fg, 0.08); }
+.om button.om-suggestion { padding: 6px 0; }
+.om button.om-suggestion:hover { background-color: transparent; }
+.om button.om-suggestion.om-selected { background-color: alpha(@fg, 0.08); }
+.om .om-demibold { font-weight: 600; }
+/* Elsewhen dims with darker(fg, 1.55) and darker(fg, 2.1) */
+.om .om-ew-dim { color: @om_dim155; }
+.om .om-ew-fainter { color: @om_dim21; }
+.om .om-ew-fg, .om .om-ew-fg label { color: @fg; }
+.om .om-ew-hot .om-ew-abbr { color: @om_dim155; }
+.om .om-ew-hot .om-ew-off { color: @fg; }
+.om .om-ew-fg .om-ew-dim { color: @fg; }
+/* The cards' overlay starts 11px early, so a × can sit on the first card's top edge */
+.om .om-ew-hero { margin-bottom: -11px; }
+/* Omarchy's bordered Button and its cursor row (CursorSurface) */
+.om button.om-bordered { padding: 7px 10px; border: 1px solid alpha(@fg, 0.4); }
+.om button.om-bordered label { font-size: 11px; }
+.om button.om-bordered:hover, .om button.om-bordered.om-cursor { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
+.om button.om-match { padding: 0; border: 1px solid transparent; }
+.om button.om-match:hover { background-color: transparent; }
+.om button.om-match.om-cursor { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
+.om .om-bold { font-weight: bold; }
+.om .om-wide { letter-spacing: 1.2px; }
+.om .om-half { opacity: 0.5; }
+.om .om-fg { color: @fg; }
+/* Omarchy's device and network rows (CursorSurface): lit while pointed at,
+   filled for the connected one */
+.om .om-device { padding: 6px 10px; }
+.om .om-device.om-current { background-color: alpha(@fg, 0.18); }
+.om .om-device.om-cursor { background-color: alpha(@fg, 0.08); box-shadow: inset 0 0 0 1px alpha(@fg, 0.25); }
+/* PanelActionButton: a bare glyph that lights up when pointed at */
+.om button.om-action { padding: 0; min-width: 23px; min-height: 23px; }
+.om button.om-action label { font-size: 14px; }
+.om button.om-action:hover, .om button.om-action.om-cursor { background-color: alpha(@fg, 0.08); }
+.om .om-faint { color: alpha(@fg, 0.6); }
+.om .om-urgent, .om .om-urgent label { color: @red; }
+/* Omarchy's bordered Button pills (DNS, Wi-Fi band): filled when in use */
+.om button.om-pill { padding: 8px 10px; border: 1px solid alpha(@fg, 0.4); }
+.om button.om-pill label { font-size: 11px; }
+.om button.om-pill.om-active { background-color: alpha(@fg, 0.18); }
+.om button.om-pill:hover, .om button.om-pill.om-cursor { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
+.om button.om-action-big { min-width: 29px; min-height: 29px; }
+.om button.om-action-big label { font-size: 19px; }
+/* The lock (or, for a known network, the forget mark) at a network's right */
+.om button.om-lock { padding: 0; }
+.om button.om-lock:hover { background-color: transparent; }
+.om button.om-lock label { font-size: 13px; color: @om_dim14; }
+.om button.om-lock.om-forget-mark label { color: @red; }
+.om button.om-lock.om-forget-mark:hover { background-color: alpha(@red, 0.08); }
+.om button.om-portal { padding: 10px; border: 1px solid alpha(@red, 0.4); background-color: alpha(@red, 0.18); }
+.om button.om-portal label { color: @red; }
+/* Omarchy's calendar */
+.om .om-cal-icon { font-size: 48px; }
+.om .om-cal-date { font-size: 52px; font-weight: bold; }
+.om .om-track { background-color: alpha(@fg, 0.12); min-height: 6px; }
+.om .om-fill { background-color: @fg; min-height: 6px; }
+.om .om-cal-week { color: shade(@fg, 0.526); }
+.om .om-cal-weekend { color: @om_dim14; }
+.om .om-cal-out { color: shade(@fg, 0.4545); }
+.om .om-cal-today { box-shadow: inset 0 0 0 1px alpha(@fg, 0.4); }
+.om .om-cal-line { background-color: alpha(@fg, 0.1); }
+.om button.om-weekstart { padding: 0; }
+.om button.om-weekstart label { font-size: 10px; font-weight: bold; letter-spacing: 1px; color: shade(@fg, 0.526); }
+.om button.om-weekstart:hover { background-color: alpha(@fg, 0.08); }
+.om button.om-weekstart:hover label { color: @fg; }

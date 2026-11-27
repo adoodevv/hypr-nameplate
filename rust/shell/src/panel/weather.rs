@@ -1,383 +1,523 @@
-//! The weather after the clock: now, the next hours, the next two days, and
-//! the place, which you can set. bin/weather fetches from wttr.in and keeps
-//! the cache (~/.cache/nameplate/weather.json); this reads what it gives.
+//! The weather, as Omarchy 4.5's weather panel lays it out: the icon and the
+//! temperature large, the place (click it to search for another) with how it
+//! feels, the wind and the humidity, then the next three days. The reading
+//! comes from nameplate::weather (Open-Meteo, wttr.in standing in).
 
-use super::{
-    background, clear, hbox, icon, icon_button, label, run_text, separator, vbox, Anchor, Panel,
-};
-use gtk::glib;
+use super::{background, clear, fit_ink, hbox, label, vbox, Anchor, Panel};
 use gtk::prelude::*;
-use nameplate::json::{self, Value};
-use nameplate::sys;
+use gtk::{gdk, glib};
+use nameplate::weather::{self, Found, Place, Report};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-const HUMIDITY: &str = "\u{f058e}";
-const WIND: &str = "\u{f059d}";
+const MARKER: &str = "\u{f041}"; // nf-fa-map_marker
+const SAVING: &str = "\u{f0996}";
 
 pub struct Weather {
     root: gtk::Box,
-    place: gtk::Label,
-    body: gtk::Box,
-    city: gtk::Entry,
+    icon: gtk::Label,
+    temp: gtk::Label,
+    unit: gtk::Label,
+    place: gtk::EventBox,
+    place_text: gtk::Label,
+    editor: gtk::Box,
+    field: gtk::Entry,
+    clear_button: gtk::Button,
+    stats: gtk::Box,
+    feels: gtk::Label,
+    wind: gtk::Label,
+    humid: gtk::Label,
+    suggestions: gtk::Box,
+    fetching: gtk::Label,
+    rule: gtk::Box,
+    days: gtk::Box,
+    report: RefCell<Option<Report>>,
+    editing: Cell<bool>,
+    saving: Cell<bool>,
+    found: RefCell<Vec<Found>>,
+    selected: Cell<usize>,
+    /// The query typed last, and whether a search is running.
+    query: RefCell<String>,
+    searching: Cell<bool>,
+    debounce: RefCell<Option<glib::SourceId>>,
+}
+
+/// Omarchy's stat: a small spaced caption over a value.
+fn stat(caption: &str) -> (gtk::Box, gtk::Label) {
+    let col = vbox(5);
+    col.pack_start(&label(caption, &["om-caption-small"]), false, false, 0);
+    let value = label("", &["om-title"]);
+    col.pack_start(&value, false, false, 0);
+    (col, value)
 }
 
 impl Weather {
     pub fn new() -> Rc<Self> {
-        let root = vbox(6);
-        let head = hbox(8);
-        let place = label("Weather", &["np-title"]);
-        place.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        place.set_max_width_chars(34);
-        place.set_width_chars(10);
-        head.pack_start(&place, true, true, 0);
-        root.pack_start(&head, false, false, 0);
-        let body = vbox(8);
-        root.pack_start(&body, false, false, 0);
-        root.pack_start(&separator(), false, false, 2);
-        let city = gtk::Entry::new();
-        city.set_placeholder_text(Some("Your city (blank: automatic). Press Enter"));
-        city.set_text(
-            sys::read(sys::app_dir().join("weather-location"))
-                .unwrap_or_default()
-                .trim(),
+        let root = vbox(14);
+        root.style_context().add_class("om");
+
+        // The hero: icon and temperature at the left, place and stats at the right.
+        let hero = hbox(0);
+        let left = hbox(16);
+        left.set_margin_start(16);
+        left.set_valign(gtk::Align::Center);
+        let icon = label("—", &["om-hero-icon"]);
+        left.pack_start(&icon, false, false, 0);
+        let temps = hbox(2);
+        temps.set_valign(gtk::Align::Center);
+        let temp = label("—", &["om-hero-temp"]);
+        temp.set_valign(gtk::Align::Start);
+        temps.pack_start(&temp, false, false, 0);
+        let unit = label("", &["om-display"]);
+        unit.set_valign(gtk::Align::Start);
+        unit.set_margin_top(10);
+        temps.pack_start(&unit, false, false, 0);
+        left.pack_start(&temps, false, false, 0);
+        hero.pack_start(&left, false, false, 0);
+
+        let right = vbox(12);
+        right.set_margin_end(20);
+        right.set_valign(gtk::Align::Center);
+        let place = gtk::EventBox::new();
+        let place_row = hbox(6);
+        place_row.pack_start(&label(MARKER, &["om-dim14", "om-body"]), false, false, 0);
+        let place_text = label("", &["om-dim14", "om-body", "om-spaced"]);
+        place_row.pack_start(&place_text, false, false, 0);
+        place.add(&place_row);
+        right.pack_start(&place, false, false, 0);
+
+        let editor = hbox(6);
+        let field = gtk::Entry::new();
+        field.style_context().add_class("om-field");
+        field.set_placeholder_text(Some("Search city"));
+        field.set_size_request(190, -1);
+        editor.pack_start(&field, false, false, 0);
+        let clear_button = gtk::Button::with_label("✕");
+        clear_button.style_context().add_class("om-clear");
+        clear_button.set_size_request(18, 18);
+        clear_button.set_valign(gtk::Align::Center);
+        editor.pack_start(&clear_button, false, false, 0);
+        right.pack_start(&editor, false, false, 0);
+
+        let stats = hbox(36);
+        let (feels_col, feels) = stat("FEELS");
+        let (wind_col, wind) = stat("WIND");
+        let (humid_col, humid) = stat("HUMID");
+        for c in [&feels_col, &wind_col, &humid_col] {
+            stats.pack_start(c, false, false, 0);
+        }
+        right.pack_start(&stats, false, false, 0);
+        hero.pack_end(&right, false, false, 0);
+        root.pack_start(&hero, false, false, 0);
+
+        let suggestions = vbox(0);
+        root.pack_start(&suggestions, false, false, 0);
+        let fetching = label(
+            "Fetching forecast…",
+            &["om-dim15", "om-body-small", "om-italic"],
         );
-        let r#where = hbox(6);
-        r#where.pack_start(&city, true, true, 0);
-        root.pack_start(&r#where, false, false, 0);
+        root.pack_start(&fetching, false, false, 0);
+        let rule = vbox(0);
+        rule.style_context().add_class("om-hairline");
+        rule.set_size_request(-1, 1);
+        root.pack_start(&rule, false, false, 0);
+        let days = hbox(44);
+        days.set_halign(gtk::Align::Center);
+        root.pack_start(&days, false, false, 0);
 
         let me = Rc::new(Weather {
             root,
+            icon,
+            temp,
+            unit,
             place,
-            body,
-            city,
+            place_text,
+            editor,
+            field,
+            clear_button,
+            stats,
+            feels,
+            wind,
+            humid,
+            suggestions,
+            fetching,
+            rule,
+            days,
+            report: RefCell::new(None),
+            editing: Cell::new(false),
+            saving: Cell::new(false),
+            found: RefCell::new(Vec::new()),
+            selected: Cell::new(0),
+            query: RefCell::new(String::new()),
+            searching: Cell::new(false),
+            debounce: RefCell::new(None),
         });
-        let weak = Rc::downgrade(&me);
-        head.pack_end(
-            &icon_button(icon::REFRESH, &[], "Refresh", move || {
-                if let Some(me) = weak.upgrade() {
-                    me.load(true);
-                }
-            }),
-            false,
-            false,
-            0,
-        );
-        let weak = Rc::downgrade(&me);
-        me.city.connect_activate(move |_| {
-            if let Some(me) = weak.upgrade() {
-                me.set_city();
-            }
-        });
-        match cached() {
-            Some(entry) => me.show(Some(entry)),
-            None => {
-                me.body
-                    .pack_start(&label("Getting the weather…", &["np-dim"]), false, false, 6)
-            }
+        me.connect();
+        // The last reading at once, then a fresh one (Omarchy fetches on every open).
+        if let Some((r, _)) = weather::cached() {
+            me.show(Some(r));
+        } else {
+            me.show(None);
         }
-        me.load(false);
+        me.refresh(true);
         me
     }
 
-    /// Ask bin/weather (which fetches only when its copy is old, or when forced).
-    fn load(self: &Rc<Self>, force: bool) {
+    fn connect(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        background(
-            move || {
-                let weather = sys::bin("weather");
-                let args: &[&str] = if force {
-                    &["data", "--refresh"]
-                } else {
-                    &["data"]
-                };
-                let (ok, text) =
-                    run_text(&weather.to_string_lossy(), args, Duration::from_secs(30));
-                if ok {
-                    json::parse(&text).filter(|v| v.get("data").is_some())
-                } else {
-                    None
-                }
-            },
-            move |entry| {
-                if let Some(me) = weak.upgrade() {
-                    me.show(entry);
-                }
-            },
-        );
-    }
-
-    fn set_city(self: &Rc<Self>) {
-        let city = self.city.text().trim().to_string();
-        clear(&self.body);
-        let place = if city.is_empty() {
-            "where you are"
-        } else {
-            city.as_str()
-        };
-        self.body.pack_start(
-            &label(&format!("Getting the weather for {place}…"), &["np-dim"]),
-            false,
-            false,
-            6,
-        );
-        self.body.show_all();
-        let weak = Rc::downgrade(self);
-        background(
-            move || {
-                let weather = sys::bin("weather");
-                let mut args = vec!["location"];
-                if !city.is_empty() {
-                    args.push(&city);
-                }
-                run_text(&weather.to_string_lossy(), &args, Duration::from_secs(30));
-                cached()
-            },
-            move |entry| {
-                if let Some(me) = weak.upgrade() {
-                    me.show(entry);
-                }
-            },
-        );
-    }
-
-    fn show(&self, entry: Option<Value>) {
-        clear(&self.body);
-        let Some(entry) = entry else {
-            self.body.pack_start(
-                &label(
-                    "Couldn't get the weather. Check your internet connection.",
-                    &["np-dim"],
-                ),
-                false,
-                false,
-                6,
-            );
-            self.body.show_all();
-            return;
-        };
-        let Some(d) = entry.get("data") else {
-            return;
-        };
-        let now = first(d, "current_condition");
-        let area = first(d, "nearest_area");
-        let place = area.map(|a| {
-            (
-                text(first(a, "areaName"), "value", ""),
-                text(first(a, "country"), "value", ""),
-            )
+        self.place.connect_button_press_event(move |_, _| {
+            if let Some(me) = weak.upgrade() {
+                me.start_editing();
+            }
+            glib::Propagation::Stop
         });
-        match place {
-            Some((name, country)) if !name.is_empty() => {
-                self.place.set_text(&format!("{name}, {country}"))
+        self.place.connect_realize(|w| {
+            if let Some(win) = w.window() {
+                win.set_cursor(gdk::Cursor::from_name(&w.display(), "pointer").as_ref());
             }
-            _ => self.place.set_text("Weather"),
-        }
+        });
+        let weak = Rc::downgrade(self);
+        self.clear_button.connect_clicked(move |_| {
+            if let Some(me) = weak.upgrade() {
+                if !me.saving.get() {
+                    me.save(Place::default());
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.field.connect_changed(move |_| {
+            if let Some(me) = weak.upgrade() {
+                if me.editing.get() && !me.saving.get() {
+                    me.schedule_search();
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.field.connect_key_press_event(move |_, event| {
+            use gdk::keys::constants as k;
+            let Some(me) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let n = me.found.borrow().len();
+            let key = event.keyval();
+            if key == k::Escape {
+                me.cancel_editing();
+            } else if key == k::Down {
+                if me.selected.get() + 1 < n {
+                    me.selected.set(me.selected.get() + 1);
+                    me.show_found();
+                }
+            } else if key == k::Up {
+                if me.selected.get() > 0 {
+                    me.selected.set(me.selected.get() - 1);
+                    me.show_found();
+                }
+            } else if key == k::Return || key == k::KP_Enter {
+                me.commit();
+            } else {
+                return glib::Propagation::Proceed;
+            }
+            glib::Propagation::Stop
+        });
+    }
 
-        let top = hbox(14);
-        top.pack_start(
-            &label(glyph(text(now, "weatherCode", ""), None), &["np-huge"]),
-            false,
-            false,
-            0,
+    fn refresh(self: &Rc<Self>, force: bool) {
+        let weak = Rc::downgrade(self);
+        background(
+            move || weather::report(force),
+            move |r| {
+                if let Some(me) = weak.upgrade() {
+                    if me.saving.get() {
+                        me.saving.set(false);
+                        me.cancel_editing();
+                    }
+                    if r.is_some() || me.report.borrow().is_none() {
+                        me.show(r);
+                    }
+                }
+            },
         );
-        top.pack_start(
-            &label(&format!("{}°", text(now, "temp_C", "?")), &["np-huge"]),
-            false,
-            false,
-            0,
-        );
-        let desc = vbox(2);
-        desc.pack_start(
-            &label(
-                text(now.and_then(|n| first(n, "weatherDesc")), "value", ""),
-                &[],
-            ),
-            false,
-            false,
-            0,
-        );
-        desc.pack_start(
-            &label(
-                &format!("Feels like {}°", text(now, "FeelsLikeC", "?")),
-                &["np-dim"],
-            ),
-            false,
-            false,
-            0,
-        );
-        top.pack_start(&desc, false, false, 0);
-        self.body.pack_start(&top, false, false, 0);
-        self.body.pack_start(
-            &label(
-                &format!(
-                    "{HUMIDITY} {}%   {WIND} {} km/h {}",
-                    text(now, "humidity", "?"),
-                    text(now, "windspeedKmph", "?"),
-                    text(now, "winddir16Point", "")
+    }
+
+    fn show(self: &Rc<Self>, r: Option<Report>) {
+        *self.report.borrow_mut() = r.clone();
+        let r = r.unwrap_or_default();
+        let imp = r.imperial();
+        let c = r.current.clone();
+        self.icon
+            .set_text(if r.icon().is_empty() { "—" } else { r.icon() });
+        fit_ink(&self.icon);
+        match &c {
+            Some(c) => {
+                self.temp
+                    .set_text(&weather::to_unit(c.temp_c, imp).to_string());
+                self.unit.set_text(if imp { "°F" } else { "°C" });
+                let unit = if imp { "°F" } else { "°C" };
+                self.feels.set_text(&c.feels_c.map_or(String::new(), |f| {
+                    format!("{}{unit}", weather::to_unit(f, imp))
+                }));
+                self.wind.set_text(&c.wind_kmh.map_or(String::new(), |w| {
+                    if imp {
+                        format!("{} mph", (w * 0.621371).round())
+                    } else {
+                        format!("{} km/h", w.round())
+                    }
+                }));
+                self.humid.set_text(
+                    &c.humidity
+                        .map_or(String::new(), |h| format!("{}%", h.round())),
+                );
+            }
+            None => {
+                self.temp.set_text("—");
+                self.unit.set_text("");
+            }
+        }
+        reveal(&self.stats, c.is_some());
+        reveal(&self.fetching, c.is_none());
+        self.place_text.set_text(&r.name.to_uppercase());
+        self.sync_editor();
+
+        clear(&self.days);
+        for d in &r.days {
+            let day = hbox(10);
+            let glyph = label(&d.icon, &["om-display"]);
+            day.pack_start(&glyph, false, false, 0);
+            fit_ink(&glyph);
+            let col = vbox(2);
+            col.set_valign(gtk::Align::Center);
+            col.pack_start(
+                &label(
+                    &day_name(&d.date).to_uppercase(),
+                    &["om-dim14", "om-caption", "om-spaced"],
                 ),
-                &["np-dim"],
-            ),
-            false,
-            false,
-            0,
-        );
+                false,
+                false,
+                0,
+            );
+            let temps = hbox(6);
+            let t = |v: Option<f64>| {
+                v.map_or(String::new(), |v| format!("{}°", weather::to_unit(v, imp)))
+            };
+            temps.pack_start(&label(&t(d.max_c), &["om-body"]), false, false, 0);
+            temps.pack_start(
+                &label(&t(d.min_c), &["om-dim15", "om-body"]),
+                false,
+                false,
+                0,
+            );
+            col.pack_start(&temps, false, false, 0);
+            day.pack_start(&col, false, false, 0);
+            self.days.pack_start(&day, false, false, 0);
+        }
+        reveal(&self.rule, !r.days.is_empty());
+        reveal(&self.days, !r.days.is_empty());
+    }
 
-        // The next eight 3-hour slots, today running into tomorrow.
-        let days = d.get("weather").map_or(&[][..], Value::as_array);
-        let hour_now = glib::DateTime::now_local().map_or(0, |t| t.hour());
-        let mut slots = Vec::new();
-        for (i, day) in days.iter().take(2).enumerate() {
-            for h in day.get("hourly").map_or(&[][..], Value::as_array) {
-                let hour = text(Some(h), "time", "0").parse::<i32>().unwrap_or(0) / 100;
-                if i > 0 || hour + 3 > hour_now {
-                    slots.push((hour, h));
-                }
-            }
-        }
-        if !slots.is_empty() {
-            self.body
-                .pack_start(&label("Next hours", &["np-title"]), false, false, 2);
-            let grid = gtk::Grid::new();
-            grid.set_column_homogeneous(true);
-            grid.set_row_spacing(2);
-            for (col, (hour, h)) in slots.iter().take(8).enumerate() {
-                let rain: i32 = text(Some(h), "chanceofrain", "0").parse().unwrap_or(0);
-                let cells = [
-                    (format!("{hour:02}:00"), Some("np-dim")),
-                    (
-                        glyph(text(Some(h), "weatherCode", ""), Some(*hour)).to_string(),
-                        Some("np-big"),
-                    ),
-                    (format!("{}°", text(Some(h), "tempC", "?")), None),
-                    (
-                        if rain >= 20 {
-                            format!("{rain}%")
-                        } else {
-                            String::new()
-                        },
-                        Some("np-dim"),
-                    ),
-                ];
-                for (row, (t, class)) in cells.iter().enumerate() {
-                    let l = label(t, class.as_slice());
-                    l.set_xalign(0.5);
-                    grid.attach(&l, col as i32, row as i32, 1, 1);
-                }
-            }
-            self.body.pack_start(&grid, false, false, 0);
-        }
+    /// The place line or the search field, whichever is showing.
+    fn sync_editor(self: &Rc<Self>) {
+        let editing = self.editing.get();
+        reveal(&self.place, !editing && !self.place_text.text().is_empty());
+        reveal(&self.editor, editing);
+        self.field.set_sensitive(!self.saving.get());
+        self.clear_button
+            .set_label(if self.saving.get() { SAVING } else { "✕" });
+        self.show_found();
+    }
 
-        if days.len() > 1 {
-            self.body
-                .pack_start(&label("Next days", &["np-title"]), false, false, 2);
-            for day in days.iter().skip(1).take(2) {
-                let date = text(Some(day), "date", "");
-                let noon = day
-                    .get("hourly")
-                    .map_or(&[][..], Value::as_array)
-                    .iter()
-                    .find(|h| text(Some(h), "time", "") == "1200");
-                let line = hbox(10);
-                line.pack_start(
-                    &label(glyph(text(noon, "weatherCode", ""), Some(12)), &["np-icon"]),
-                    false,
-                    false,
-                    0,
-                );
-                line.pack_start(&label(&weekday(date), &[]), true, true, 0);
-                line.pack_end(
-                    &label(
-                        &format!(
-                            "{}° / {}°",
-                            text(Some(day), "mintempC", "?"),
-                            text(Some(day), "maxtempC", "?")
-                        ),
-                        &[],
-                    ),
-                    false,
-                    false,
-                    0,
-                );
-                self.body.pack_start(&line, false, false, 0);
-            }
+    fn start_editing(self: &Rc<Self>) {
+        self.editing.set(true);
+        self.saving.set(false);
+        self.found.borrow_mut().clear();
+        self.selected.set(0);
+        let p = weather::place();
+        self.field.set_text(if p.is_auto() { "" } else { &p.name });
+        self.sync_editor();
+        self.field.grab_focus();
+        self.field.select_region(0, -1);
+    }
+
+    fn cancel_editing(self: &Rc<Self>) {
+        self.editing.set(false);
+        self.saving.set(false);
+        self.found.borrow_mut().clear();
+        if let Some(id) = self.debounce.borrow_mut().take() {
+            id.remove();
         }
-        let now_s = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
-        let fetched = entry
-            .get("fetched")
-            .and_then(Value::as_f64)
-            .unwrap_or(now_s);
-        let age = ((now_s - fetched) / 60.0).floor() as i64;
-        let updated = if age < 1 {
-            "Updated just now".to_string()
+        self.sync_editor();
+        if let Some(top) = self
+            .root
+            .toplevel()
+            .and_then(|t| t.downcast::<gtk::Window>().ok())
+        {
+            top.set_focus(None::<&gtk::Widget>);
+        }
+    }
+
+    /// Return in the field: the highlighted match, or the typed name alone;
+    /// nothing typed goes back to finding the place automatically.
+    fn commit(self: &Rc<Self>) {
+        let text = self.field.text().trim().to_string();
+        if text.is_empty() {
+            self.save(Place::default());
+            return;
+        }
+        let pick = self.found.borrow().get(self.selected.get()).cloned();
+        self.save(match pick {
+            Some(f) => Place {
+                name: f.name,
+                latitude: Some(f.latitude),
+                longitude: Some(f.longitude),
+            },
+            None => Place {
+                name: text,
+                ..Place::default()
+            },
+        });
+    }
+
+    fn save(self: &Rc<Self>, place: Place) {
+        if weather::set_place(&place).is_err() {
+            return;
+        }
+        if place.is_auto() {
+            self.cancel_editing();
         } else {
-            format!("Updated {age} min ago")
-        };
-        self.body
-            .pack_start(&label(&updated, &["np-dim"]), false, false, 0);
-        self.body.show_all();
-        // The bar shows the same reading.
-        let rtmin = nameplate::ffi::sigrtmin();
-        for p in sys::processes().iter().filter(|p| p.name == "waybar") {
-            nameplate::ffi::send_signal(p.pid, rtmin + 16);
+            self.saving.set(true);
+            self.found.borrow_mut().clear();
+            self.sync_editor();
         }
+        nameplate_refresh();
+        self.refresh(true);
     }
-}
 
-fn cached() -> Option<Value> {
-    let text = sys::read(sys::home().join(".cache/nameplate/weather.json"))?;
-    json::parse(&text).filter(|v| v.get("data").is_some())
-}
+    /// Search 300 ms after the typing stops; one search at a time, the latest text wins.
+    fn schedule_search(self: &Rc<Self>) {
+        if let Some(id) = self.debounce.borrow_mut().take() {
+            id.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(Duration::from_millis(300), move || {
+            if let Some(me) = weak.upgrade() {
+                me.debounce.borrow_mut().take();
+                me.search();
+            }
+        });
+        *self.debounce.borrow_mut() = Some(id);
+    }
 
-/// The first item of an array field.
-fn first<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
-    v.get(key)?.as_array().first()
-}
+    fn search(self: &Rc<Self>) {
+        let q = self.field.text().trim().to_string();
+        if q.chars().count() < 2 {
+            self.found.borrow_mut().clear();
+            self.show_found();
+            return;
+        }
+        *self.query.borrow_mut() = q.clone();
+        if self.searching.replace(true) {
+            return; // the running one looks again when it ends
+        }
+        let weak = Rc::downgrade(self);
+        background(
+            move || (weather::search(&q), q),
+            move |(found, asked)| {
+                let Some(me) = weak.upgrade() else {
+                    return;
+                };
+                me.searching.set(false);
+                if me.editing.get() {
+                    *me.found.borrow_mut() = found;
+                    me.selected.set(0);
+                    me.show_found();
+                }
+                if *me.query.borrow() != asked {
+                    me.search();
+                }
+            },
+        );
+    }
 
-/// A text field, or `default` when it's missing.
-fn text<'a>(v: Option<&'a Value>, key: &str, default: &'a str) -> &'a str {
-    v.and_then(|v| v.get(key))
-        .and_then(Value::as_str)
-        .unwrap_or(default)
-}
-
-/// "2026-11-27" -> "Friday".
-fn weekday(date: &str) -> String {
-    let mut parts = date.split('-').map(|p| p.parse::<i32>().ok());
-    if let (Some(Some(y)), Some(Some(m)), Some(Some(d))) =
-        (parts.next(), parts.next(), parts.next())
-    {
-        if let Ok(t) = glib::DateTime::from_local(y, m, d, 12, 0, 0.0) {
-            if let Ok(name) = t.format("%A") {
-                return name.to_string();
+    fn show_found(self: &Rc<Self>) {
+        clear(&self.suggestions);
+        let show = self.editing.get() && !self.saving.get() && !self.found.borrow().is_empty();
+        if show {
+            let me_found = self.found.borrow().clone();
+            for (i, f) in me_found.into_iter().enumerate() {
+                let b = gtk::Button::new();
+                b.style_context().add_class("om-suggestion");
+                if i == self.selected.get() {
+                    b.style_context().add_class("om-selected");
+                }
+                let row = hbox(8);
+                row.set_margin_start(16);
+                row.pack_start(&label(&f.name, &["om-body", "om-name"]), false, false, 0);
+                if !f.region.is_empty() {
+                    let r = label(&f.region, &["om-dim15", "om-body-small"]);
+                    r.set_valign(gtk::Align::Center);
+                    row.pack_start(&r, false, false, 0);
+                }
+                b.add(&row);
+                let weak = Rc::downgrade(self);
+                b.connect_clicked(move |_| {
+                    if let Some(me) = weak.upgrade() {
+                        me.save(Place {
+                            name: f.name.clone(),
+                            latitude: Some(f.latitude),
+                            longitude: Some(f.longitude),
+                        });
+                    }
+                });
+                // Pointing at a row selects it, so Return and the mouse agree.
+                let weak = Rc::downgrade(self);
+                b.connect_enter_notify_event(move |_, _| {
+                    if let Some(me) = weak.upgrade() {
+                        me.selected.set(i);
+                        for (n, child) in me.suggestions.children().iter().enumerate() {
+                            let ctx = child.style_context();
+                            if n == i {
+                                ctx.add_class("om-selected")
+                            } else {
+                                ctx.remove_class("om-selected")
+                            }
+                        }
+                    }
+                    glib::Propagation::Proceed
+                });
+                self.suggestions.pack_start(&b, false, false, 0);
             }
         }
+        reveal(&self.suggestions, show);
     }
-    date.to_string()
 }
 
-/// The Nerd Font weather icon for a wttr.in condition code: Omarchy's set,
-/// with night versions from 18:00 to 06:00. `hour` defaults to now.
-fn glyph(code: &str, hour: Option<i32>) -> &'static str {
-    const CLOUDY: &str = "\u{e33d}";
-    let hour = hour.unwrap_or_else(|| glib::DateTime::now_local().map_or(12, |t| t.hour()));
-    let night = !(6..18).contains(&hour);
-    let pick = |day: &'static str, dark: &'static str| if night { dark } else { day };
-    match code.trim().parse::<u32>().unwrap_or(0) {
-        113 => pick("\u{e30d}", "\u{e32b}"),
-        116 => pick("\u{e302}", "\u{e32e}"),
-        143 | 248 | 260 => pick("\u{e313}", "\u{e346}"),
-        176 | 263 | 353 => pick("\u{e308}", "\u{e333}"),
-        179 | 227 | 230 | 323 | 326 | 368 => pick("\u{e30a}", "\u{e327}"),
-        119 | 122 => CLOUDY,
-        182 | 185 | 281 | 284 | 311 | 314 | 317 | 320 | 350 | 362 | 365 | 374 | 377 => "\u{e3ad}",
-        200 | 386 | 389 | 392 | 395 => "\u{e31d}",
-        266 | 293 | 296 | 299 | 302 | 305 | 308 | 356 | 359 => "\u{e318}",
-        329 | 332 | 335 | 338 | 371 => "\u{e31a}",
-        _ => CLOUDY,
+/// Show a widget and everything in it, or hide it so the window's
+/// `show_all` leaves it hidden.
+fn reveal(w: &impl IsA<gtk::Widget>, on: bool) {
+    w.set_no_show_all(!on);
+    if on {
+        w.show_all();
+    } else {
+        w.hide();
     }
+}
+
+/// Tell the bar's weather item to read the new place.
+fn nameplate_refresh() {
+    nameplate::watch::refresh(&["weather"]);
+}
+
+/// "Saturday" for "2026-11-28".
+fn day_name(date: &str) -> String {
+    let mut parts = date.split('-').filter_map(|p| p.parse::<i32>().ok());
+    let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) else {
+        return String::new();
+    };
+    glib::DateTime::from_local(y, m, d, 12, 0, 0.0)
+        .ok()
+        .and_then(|t| t.format("%A").ok())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
 }
 
 impl Panel for Weather {
@@ -385,24 +525,26 @@ impl Panel for Weather {
         self.root.clone().upcast()
     }
     fn width(&self) -> i32 {
-        380
+        480
+    }
+    fn padding(&self) -> u32 {
+        super::OM_PADDING
     }
     fn anchor(&self) -> Anchor {
-        Anchor::Top
+        Anchor::Under
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn icons_and_days() {
-        assert_eq!(glyph("113", Some(12)), "\u{e30d}");
-        assert_eq!(glyph("113", Some(20)), "\u{e32b}");
-        assert_eq!(glyph("389", Some(3)), "\u{e31d}");
-        assert_eq!(glyph("", Some(12)), "\u{e33d}");
-        assert_eq!(weekday("2026-11-27"), "Friday");
-        assert_eq!(weekday("soon"), "soon");
+    fn on_key(self: Rc<Self>, event: &gdk::EventKey) -> bool {
+        // Return opens the place search, as in Omarchy.
+        let key = event.keyval();
+        if !self.editing.get()
+            && (key == gdk::keys::constants::Return || key == gdk::keys::constants::KP_Enter)
+        {
+            self.start_editing();
+            return true;
+        }
+        false
+    }
+    fn shown(self: Rc<Self>) {
+        self.sync_editor();
     }
 }

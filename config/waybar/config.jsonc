@@ -4,9 +4,9 @@
   "position": "top",
   "height": 26,
   "spacing": 0,
-  // Laid out like Omarchy 4: menu and workspaces | indicators, clock, weather,
-  // updates | tray (behind the chevron), agents, Bluetooth, network, sound,
-  // display, battery
+  // Laid out like Omarchy 4.5: menu and workspaces | indicators, clock, world
+  // clock, weather, updates | tray (behind the chevron), agents, Bluetooth,
+  // network, sound, display, battery
   "modules-left": [
     "custom/logo",
     "hyprland/workspaces"
@@ -23,8 +23,8 @@
     "custom/keyboard-layout",
     "custom/agents",
     "custom/bluetooth",
-    "custom/sound",
     "custom/network",
+    "custom/sound",
     "custom/monitor",
     "custom/battery"
   ],
@@ -92,14 +92,15 @@
     "return-type": "json",
     "format": "{}",
     "tooltip": false,
-    "on-click": "~/.config/nameplate/bin/nameplate-shell panel calendar --bar"
+    "on-click": "~/.config/nameplate/bin/nameplate-shell panel calendar --bar",
+    "on-click-right": "~/.config/nameplate/bin/nameplate clock next-format"
   },
-  // The places in ~/.config/nameplate/clocks ("Name  Zone" per line); hidden without any
+  // Omarchy's world clock (Elsewhen): a globe that opens the clocks
   "custom/worldclock": {
     "exec": "exec ~/.config/nameplate/bin/nameplate bar worldclock --watch",
     "return-type": "json",
     "format": "{}",
-    "on-click": "~/.config/nameplate/bin/nameplate-shell panel calendar clock --bar"
+    "on-click": "~/.config/nameplate/bin/nameplate-shell panel worldclock --bar"
   },
   // 15px icons 12px apart: each sits on the same 27px pitch as the other bar icons
   "tray": {
@@ -112,7 +113,7 @@
     "format": "{}",
     "tooltip": false,
     "on-click": "~/.config/nameplate/bin/nameplate-shell panel bluetooth --bar",
-    "on-click-right": "XDG_CURRENT_DESKTOP=GNOME gnome-control-center bluetooth"
+    "on-click-right": "~/.config/nameplate/bin/bluetooth-power toggle"
   },
   "custom/network": {
     "exec": "exec ~/.config/nameplate/bin/nameplate bar network --watch",
@@ -136,8 +137,12 @@
     "escape": true,
     "max-length": 4,
     "tooltip": false,
-    "on-click": "~/.config/nameplate/bin/nameplate-shell panel calendar --bar",
-    "on-click-right": "playerctl play-pause"
+    // Omarchy's media widget: play/pause; right: the player; middle: next; scroll: prev/next
+    "on-click": "playerctl play-pause",
+    "on-click-right": "~/.config/nameplate/bin/nameplate-shell panel media --bar",
+    "on-click-middle": "playerctl next",
+    "on-scroll-up": "playerctl previous",
+    "on-scroll-down": "playerctl next"
   },
   "custom/sound": {
     "exec": "exec ~/.config/nameplate/bin/nameplate bar sound --watch",
@@ -181,14 +186,16 @@
     "format": "{}",
     "on-click": "~/.config/nameplate/bin/nightlight"
   },
+  // Omarchy's weather: the icon alone. Left: forecast panel; right: the weather
+  // as a notification; middle: fetch again.
   "custom/weather": {
-    "exec": "~/.config/nameplate/bin/weather",
+    "exec": "exec ~/.config/nameplate/bin/nameplate bar weather --watch",
     "return-type": "json",
-    "interval": 900,
-    "signal": 16,
     "format": "{}",
     "tooltip": false,
-    "on-click": "~/.config/nameplate/bin/nameplate-shell panel weather --bar"
+    "on-click": "~/.config/nameplate/bin/nameplate-shell panel weather --bar",
+    "on-click-right": "~/.config/nameplate/bin/notice weather",
+    "on-click-middle": "~/.config/nameplate/bin/nameplate weather refresh; ~/.config/nameplate/bin/nameplate refresh weather"
   },
   "custom/updates": {
     "exec": "exec ~/.config/nameplate/bin/nameplate bar updates",

@@ -15,10 +15,8 @@ case "${1:-time}" in
     left=$(awk -F': *' '/time to (empty|full)/ { print $1 ": " $2 }' <<<"$info" | sed 's/^ *//')
     notify-send -a Battery -t 3000 "Battery $pct" "${state//-/ }${left:+, $left}" ;;
   weather)
-    text=$("$(dirname "$0")/weather" data 2>/dev/null | jq -r '
-      .data.current_condition[0] as $c | .data.nearest_area[0].areaName[0].value as $where
-      | "\($c.temp_C)°C, feels like \($c.FeelsLikeC)°C\n\($c.weatherDesc[0].value)"
-        + (if $where then " in \($where)" else "" end)' 2>/dev/null)
-    notify-send -a Weather -t 4000 "Weather" "${text:-Not available right now}" ;;
+    # Omarchy's weather notice: "Accra  ·  Temp 29°C  ·  Wind 14 km/h"
+    text=$("$(dirname "$0")/nameplate" weather status 2>/dev/null)
+    notify-send -a Weather -t 4000 "${text:-Weather unavailable}" ;;
   *) exit 1 ;;
 esac
