@@ -14,6 +14,7 @@
   "modules-center": [
     "group/indicators",
     "group/datetime",
+    "custom/worldclock",
     "custom/weather",
     "custom/updates"
   ],
@@ -92,6 +93,13 @@
     "format": "{}",
     "tooltip": false,
     "on-click": "~/.config/nameplate/bin/nameplate-shell panel calendar --bar"
+  },
+  // The places in ~/.config/nameplate/clocks ("Name  Zone" per line); hidden without any
+  "custom/worldclock": {
+    "exec": "exec ~/.config/nameplate/bin/nameplate bar worldclock --watch",
+    "return-type": "json",
+    "format": "{}",
+    "on-click": "~/.config/nameplate/bin/nameplate-shell panel calendar clock --bar"
   },
   // 15px icons 12px apart: each sits on the same 27px pitch as the other bar icons
   "tray": {

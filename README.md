@@ -42,8 +42,10 @@ screensaver to GNOME. It doesn't use the PPA or install Hyprland.
 - **Screensaver:** your name in block letters, animated with
   [terminaltexteffects](https://github.com/ChrisBuilds/terminaltexteffects), after 2.5 idle minutes (GNOME and Hyprland).
 - **Lock screen:** like Omarchy's, a password field on your blurred wallpaper.
-- **Top bar:** workspaces, clock, weather, updates, toggles (night light, do not disturb, stay awake),
+- **Top bar:** workspaces, clock, world clock, weather, updates, toggles (night light, do not disturb, stay awake),
   a tray behind a chevron, AI agent stats, Bluetooth, Wi-Fi, sound, display and battery. Each icon opens a small panel.
+  The world clock shows the places in `~/.config/nameplate/clocks`, one per line (`Europe/London` or
+  `Mum  America/Toronto`). The Bluetooth panel pairs, connects and forgets devices itself.
 - **Main menu** (<kbd>Super</kbd> + <kbd>Space</kbd>) laid out like Omarchy's: apps, appearance (theme, font, gaps, dock,
   animations, lock-screen blur), setup, a hardware menu, install and remove (apt, snaps, Flathub), updates with a
   Timeshift snapshot first, and power.

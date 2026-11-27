@@ -6,7 +6,7 @@
 //!
 //! | item                         | woken by                                         |
 //! |------------------------------|--------------------------------------------------|
-//! | clock                        | the start of each minute                         |
+//! | clock, worldclock            | the start of each minute                         |
 //! | network                      | `ip monitor` (links and addresses), 5 s for signal strength |
 //! | sound, mic                   | `pactl subscribe` (PipeWire's change events)      |
 //! | media                        | `playerctl --follow`                             |
@@ -46,7 +46,7 @@ pub fn run(name: &str) -> ! {
     spawn_open_panel_follower(tx.clone());
     spawn_ticker(tick_seconds(name), tx.clone());
     match name {
-        "clock" => spawn_minute_ticker(tx.clone()),
+        "clock" | "worldclock" => spawn_minute_ticker(tx.clone()),
         "network" => {
             spawn_line_follower("ip", &["monitor", "link", "address"], tx.clone(), |_| true)
         }

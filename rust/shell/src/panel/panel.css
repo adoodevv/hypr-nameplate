@@ -26,6 +26,8 @@ window.np-popup {
 }
 .np-popup button:hover { background-color: @selection; }
 .np-popup button.np-active label { color: @accent; }
+.np-popup button.np-forget label { color: @fg_dim; }
+.np-popup button.np-forget:hover label, .np-popup button.np-forget.np-asking label { color: @red; }
 .np-popup button.np-round { padding: 6px 10px; }
 .np-popup button.np-round label { font-size: 15pt; }
 .np-popup button.np-round.np-main label { font-size: 20pt; color: @accent; }

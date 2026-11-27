@@ -52,7 +52,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("np-exe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("org.example.DbusOnly.desktop");
-        std::fs::write(&file, "[Desktop Entry]\nType=Application\nName=Dbus Only\nDBusActivatable=true\n").unwrap();
+        std::fs::write(
+            &file,
+            "[Desktop Entry]\nType=Application\nName=Dbus Only\nDBusActivatable=true\n",
+        )
+        .unwrap();
         let app = gio::DesktopAppInfo::from_filename(&file).expect("a desktop entry");
         assert_eq!(super::executable(app.upcast_ref()), None);
         let _ = std::fs::remove_dir_all(dir);

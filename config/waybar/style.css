@@ -46,6 +46,9 @@ tooltip {
 }
 
 /* Keyboard layout: a short text label, not an icon (Omarchy's caption size) */
+/* World clock: plain text like the clock, a little dimmer */
+#custom-worldclock { padding: 0 8px; opacity: 0.8; }
+
 #custom-keyboard-layout {
   font-size: 10px;
   min-width: 0;
@@ -107,10 +110,10 @@ tooltip {
    around custom modules, so match both. */
 #custom-logo:hover, #custom-network:hover, #custom-bluetooth:hover, #custom-battery:hover,
 #custom-sound:hover, #custom-monitor:hover, #custom-agents:hover, #custom-weather:hover,
-#custom-updates:hover, #custom-tray-chevron:hover, #custom-keyboard-layout:hover, #datetime:hover,
+#custom-updates:hover, #custom-worldclock:hover, #custom-tray-chevron:hover, #custom-keyboard-layout:hover, #datetime:hover,
 box:hover > #custom-logo, box:hover > #custom-network, box:hover > #custom-bluetooth,
 box:hover > #custom-battery, box:hover > #custom-sound, box:hover > #custom-monitor,
-box:hover > #custom-agents, box:hover > #custom-weather, box:hover > #custom-updates,
+box:hover > #custom-agents, box:hover > #custom-weather, box:hover > #custom-worldclock, box:hover > #custom-updates,
 box:hover > #custom-keyboard-layout, box:hover > #custom-tray-chevron { background-color: @hover; }
 #datetime #custom-clock:hover, #datetime #custom-media:hover,
 #datetime box:hover > #custom-media, #datetime box:hover > #custom-clock { background-color: transparent; }
@@ -118,7 +121,7 @@ box:hover > #custom-keyboard-layout, box:hover > #custom-tray-chevron { backgrou
 /* The item whose panel is open gets a short accent line under it, like Omarchy.
    the panels tell the bar which one; see `nameplate bar`. */
 #custom-clock.open, #custom-network.open, #custom-bluetooth.open,
-#custom-sound.open, #custom-battery.open, #custom-monitor.open, #custom-weather.open,
+#custom-sound.open, #custom-battery.open, #custom-monitor.open, #custom-weather.open, #custom-worldclock.open,
 #custom-agents.open {
   background-image: linear-gradient(@accent, @accent);
   background-size: 14px 2px;

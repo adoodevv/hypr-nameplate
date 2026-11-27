@@ -807,6 +807,7 @@ pub mod icon {
     pub const CLIP: &str = "\u{f0147}";
     pub const IMAGE: &str = "\u{f02e9}";
     pub const TRASH: &str = "\u{f0a7a}";
+    pub const CLOSE: &str = "\u{f0156}";
 }
 
 #[cfg(test)]
