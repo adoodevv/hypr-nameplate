@@ -13,7 +13,8 @@
   ],
   "modules-center": [
     "group/indicators",
-    "group/datetime",
+    "custom/clock",
+    "custom/media",
     "custom/worldclock",
     "custom/weather",
     "custom/updates"
@@ -154,13 +155,6 @@
     "on-click-middle": "pavucontrol",
     "on-scroll-up": "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+; pkill -RTMIN+9 waybar",
     "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-; pkill -RTMIN+9 waybar"
-  },
-  "group/datetime": {
-    "orientation": "inherit",
-    "modules": [
-      "custom/clock",
-      "custom/media"
-    ]
   },
   "custom/recording": {
     "exec": "exec ~/.config/nameplate/bin/nameplate bar recording --watch",

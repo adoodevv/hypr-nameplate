@@ -180,6 +180,8 @@ def info():
                      else (m.get("description") or m["name"]).split("(")[0].strip() or m["name"],
             "internal": m["name"].startswith(INTERNAL),
             "disabled": bool(m.get("disabled")),
+            "focused": bool(m.get("focused")),
+            "width": m["width"], "height": m["height"],
             "size": "%dx%d" % (m["width"], m["height"]),
             "hz": number(m["refreshRate"]),
             "scale": number(m["scale"]),

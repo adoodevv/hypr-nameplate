@@ -8,7 +8,7 @@
 //! The radio is switched with rfkill, as Omarchy does, so off stays off
 //! after a reboot; devices go through bluetoothctl.
 
-use super::{background, clear, hbox, label, vbox, Anchor, Panel, OM_PADDING};
+use super::{background, clear, hbox, label, still_inside, vbox, Anchor, Panel, OM_PADDING};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib, pango};
 use std::cell::{Cell, RefCell};
@@ -605,7 +605,11 @@ impl Bluetooth {
         forget.set_size_request(23, 23);
         forget.set_valign(gtk::Align::Center);
         forget.set_tooltip_text(Some("Forget"));
-        forget.set_no_show_all(true);
+        // Always laid out (Omarchy sizes the row to include it), only faded in on
+        // hover: showing and hiding it changed the row height and, under the
+        // pointer, flipped enter/leave forever.
+        forget.set_opacity(0.0);
+        forget.set_sensitive(false);
         if section != "discovered" {
             content.pack_end(&forget, false, false, 0);
         }
@@ -656,8 +660,8 @@ impl Bluetooth {
             glib::Propagation::Proceed
         });
         let weak = Rc::downgrade(self);
-        ev.connect_leave_notify_event(move |_, e| {
-            if e.detail() != gdk::NotifyType::Inferior {
+        ev.connect_leave_notify_event(move |w, e| {
+            if e.detail() != gdk::NotifyType::Inferior && !still_inside(w, e) {
                 if let Some(me) = weak.upgrade() {
                     if matches!(me.cursor.get(), Cursor::Row(i, _) if i == index) {
                         me.set_cursor(Cursor::None);
@@ -677,6 +681,16 @@ impl Bluetooth {
         forget.connect_enter_notify_event(move |_, _| {
             if let Some(me) = weak.upgrade() {
                 me.set_cursor(Cursor::Row(index, true));
+            }
+            glib::Propagation::Proceed
+        });
+        // Back onto the row from the button (Omarchy: actionFocused = false).
+        let weak = Rc::downgrade(self);
+        forget.connect_leave_notify_event(move |_, _| {
+            if let Some(me) = weak.upgrade() {
+                if me.cursor.get() == Cursor::Row(index, true) {
+                    me.set_cursor(Cursor::Row(index, false));
+                }
             }
             glib::Propagation::Proceed
         });
@@ -745,7 +759,9 @@ impl Bluetooth {
                 .into_iter()
                 .find_map(|w| w.downcast::<gtk::Button>().ok());
             if let Some(f) = forget {
-                f.set_visible(here && *section != "discovered" && !d.address.is_empty());
+                let show = here && *section != "discovered" && !d.address.is_empty();
+                f.set_opacity(if show { 1.0 } else { 0.0 });
+                f.set_sensitive(show);
                 let fctx = f.style_context();
                 if on_action {
                     fctx.add_class("om-cursor")

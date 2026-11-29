@@ -134,12 +134,15 @@ struct Card {
 }
 
 pub struct WorldClock {
+    /// The whole panel, padding included: the cards' × buttons hang 6px past
+    /// a card's right edge into the padding (Elsewhen's place), and an
+    /// overlay only draws its children inside itself.
+    outer: gtk::Overlay,
     root: gtk::Box,
     palette: Palette,
     caption: gtk::DrawingArea,
     globe: gtk::DrawingArea,
     here_search: Search,
-    overlay: gtk::Overlay,
     cards_box: gtk::Box,
     add_search: Search,
     cards: RefCell<Vec<Rc<Card>>>,
@@ -241,13 +244,11 @@ impl WorldClock {
         let here_search = Search::new(None, "Where are you?");
         root.pack_start(&here_search.root, false, false, 0);
 
-        // The cards in an overlay, so each card's × can sit on its top edge.
-        let overlay = gtk::Overlay::new();
+        // Each card's × sits on its top edge, over the cards (see `outer`).
         let cards_box = vbox(6);
         cards_box.set_margin_top(11); // room for the first card's ×, given back in CSS
-        overlay.add(&cards_box);
         let list = vbox(14);
-        list.pack_start(&overlay, false, false, 0);
+        list.pack_start(&cards_box, false, false, 0);
         let add_search = Search::new(Some("+  Add a city"), "Search cities…");
         list.pack_start(&add_search.root, false, false, 0);
         root.pack_start(&list, false, false, 0);
@@ -266,13 +267,19 @@ impl WorldClock {
                 'C'
             }
         };
+        let outer = gtk::Overlay::new();
+        root.set_margin_start(OM_PADDING as i32);
+        root.set_margin_end(OM_PADDING as i32);
+        root.set_margin_top(OM_PADDING as i32);
+        root.set_margin_bottom(OM_PADDING as i32);
+        outer.add(&root);
         let me = Rc::new(WorldClock {
+            outer,
             root,
             palette: Palette::now(),
             caption,
             globe,
             here_search,
-            overlay,
             cards_box,
             add_search,
             cards: RefCell::new(Vec::new()),
@@ -508,9 +515,9 @@ impl WorldClock {
 
     fn build_cards(self: &Rc<Self>) {
         clear(&self.cards_box);
-        for child in self.overlay.children() {
-            if child != *self.cards_box.upcast_ref::<gtk::Widget>() {
-                self.overlay.remove(&child);
+        for child in self.outer.children() {
+            if child != *self.root.upcast_ref::<gtk::Widget>() {
+                self.outer.remove(&child);
             }
         }
         let n = self.settings.borrow().cities.len();
@@ -518,12 +525,12 @@ impl WorldClock {
         for i in 0..n {
             let card = self.card(i);
             self.cards_box.pack_start(&card.frame, false, false, 0);
-            self.overlay.add_overlay(&card.remove);
-            self.overlay.set_overlay_pass_through(&card.remove, false);
+            self.outer.add_overlay(&card.remove);
+            self.outer.set_overlay_pass_through(&card.remove, false);
             cards.push(card);
         }
         *self.cards.borrow_mut() = cards;
-        self.overlay.show_all();
+        self.outer.show_all();
         self.update();
     }
 
@@ -702,11 +709,10 @@ impl WorldClock {
         let (weak, c) = (Rc::downgrade(self), Rc::downgrade(&card));
         card.frame.connect_leave_notify_event(move |w, e| {
             // Moving onto a child is not leaving.
-            if e.detail() == gdk::NotifyType::Inferior {
+            if e.detail() == gdk::NotifyType::Inferior || super::still_inside(w, e) {
                 return glib::Propagation::Proceed;
             }
             if let (Some(me), Some(c)) = (weak.upgrade(), c.upgrade()) {
-                let _ = w;
                 c.hovered.set(false);
                 me.paint_card(&c, i);
             }
@@ -1139,7 +1145,7 @@ impl WorldClock {
     fn wire_overlay(self: &Rc<Self>) {
         // Each × centred on its card's top edge, 4.6px in from the right (Elsewhen's place).
         let weak = Rc::downgrade(self);
-        self.overlay
+        self.outer
             .connect_get_child_position(move |overlay, child| {
                 let me = weak.upgrade()?;
                 let cards = me.cards.borrow();
@@ -1843,13 +1849,14 @@ fn draw_globe(
 
 impl Panel for WorldClock {
     fn root(&self) -> gtk::Widget {
-        self.root.clone().upcast()
+        self.outer.clone().upcast()
     }
+    /// The padding is inside `outer` (as margins), so the × can reach into it.
     fn width(&self) -> i32 {
-        WIDTH
+        WIDTH + 2 * OM_PADDING as i32
     }
     fn padding(&self) -> u32 {
-        OM_PADDING
+        0
     }
     fn anchor(&self) -> Anchor {
         Anchor::Under

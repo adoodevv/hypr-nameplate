@@ -809,7 +809,13 @@ fn pointer(w: &impl IsA<gtk::Widget>) {
 }
 
 /// Omarchy's ToggleSwitch at a given track height (22 in a header, 12 for the band).
-fn draw_toggle(w: &gtk::DrawingArea, cr: &cairo::Context, on: bool, hot: bool, track_h: f64) {
+pub(super) fn draw_toggle(
+    w: &gtk::DrawingArea,
+    cr: &cairo::Context,
+    on: bool,
+    hot: bool,
+    track_h: f64,
+) {
     let colors = super::theme_colors();
     let fg = sys::rgb(
         &colors
@@ -1716,8 +1722,8 @@ impl Network {
             glib::Propagation::Proceed
         });
         let weak = Rc::downgrade(self);
-        ev.connect_leave_notify_event(move |_, e| {
-            if e.detail() != gdk::NotifyType::Inferior {
+        ev.connect_leave_notify_event(move |w, e| {
+            if e.detail() != gdk::NotifyType::Inferior && !super::still_inside(w, e) {
                 if let Some(me) = weak.upgrade() {
                     if matches!(me.cursor.get(), Cursor::Row(i, _) if i == index) {
                         me.set_cursor(Cursor::None);

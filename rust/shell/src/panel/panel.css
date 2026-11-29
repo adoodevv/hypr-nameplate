@@ -187,6 +187,14 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
 .om .om-device { padding: 6px 10px; }
 .om .om-device.om-current { background-color: alpha(@fg, 0.18); }
 .om .om-device.om-cursor { background-color: alpha(@fg, 0.08); box-shadow: inset 0 0 0 1px alpha(@fg, 0.25); }
+/* Audio: device and app rows (5px above and below, 6px in), and the slider rows,
+   lit the same way when the cursor is on them. */
+.om .om-audio-row { padding: 5px 6px; }
+/* A GTK line is a pixel taller than Qt's at these sizes; this takes it back
+   where it would push the rows below off Omarchy's spacing. */
+.om .om-gtk-trim { margin-bottom: -1px; }
+.om .om-audio-row.om-current { background-color: alpha(@fg, 0.18); }
+.om .om-audio-row.om-cursor, .om .om-slider-row.om-cursor { background-color: alpha(@fg, 0.08); box-shadow: inset 0 0 0 1px alpha(@fg, 0.25); }
 /* PanelActionButton: a bare glyph that lights up when pointed at */
 .om button.om-action { padding: 0; min-width: 23px; min-height: 23px; }
 .om button.om-action label { font-size: 14px; }
@@ -196,6 +204,15 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
 /* Omarchy's bordered Button pills (DNS, Wi-Fi band): filled when in use */
 .om button.om-pill { padding: 8px 10px; border: 1px solid alpha(@fg, 0.4); }
 .om button.om-pill label { font-size: 11px; }
+.om button.om-pill label.om-title { font-size: 14px; }
+/* Display: the scale presets are caption-sized, 4px in and 6px tall padding. */
+.om button.om-pill.om-scale { padding: 6px 4px; }
+.om button.om-pill.om-scale label { font-size: 10px; }
+/* Power: GTK sets these lines a pixel taller than Qt does; take it back so the
+   rows land where Omarchy's do. */
+.om .om-power-percent { margin-bottom: -1px; }
+.om .om-power-stats { margin-top: -1px; }
+.om button.om-pill label.om-profile-icon { margin-bottom: -1px; }
 .om button.om-pill.om-active { background-color: alpha(@fg, 0.18); }
 .om button.om-pill:hover, .om button.om-pill.om-cursor { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
 .om button.om-action-big { min-width: 29px; min-height: 29px; }

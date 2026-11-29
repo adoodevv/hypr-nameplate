@@ -30,7 +30,12 @@ fn main() -> ExitCode {
         [] => {
             if collect::agents().iter().any(collect::installed) {
                 let open = nameplate::sys::open_panel().0 == "agents";
-                let class = if open { r#"["open"]"# } else { "[]" };
+                let class = if open {
+                    // The robot glyph draws 2px right of its advance (bar::ink_shift).
+                    r#"["open","ink2"]"#
+                } else {
+                    "[]"
+                };
                 format!("{{\"text\": \"\u{f16a3}\", \"tooltip\": \"\", \"class\": {class}}}")
             } else {
                 String::new() // none installed: the item hides

@@ -40,6 +40,10 @@ impl Item {
         let (k, r) = sys::open_panel();
         if k == kind && r == route {
             self.classes.push("open".into());
+            let shift = ink_shift(&self.text);
+            if shift > 0 {
+                self.classes.push(format!("ink{shift}"));
+            }
         }
         self
     }
@@ -76,7 +80,7 @@ pub fn item(name: &str) -> Option<Item> {
         "recording" => recording(),
         "mic" => mic(),
         "sound" => sound().open_when("sound", ""),
-        "media" => media(),
+        "media" => media().open_when("media", ""),
         "keyboard" => keyboard(),
         "updates" => updates(),
         _ => return None,
@@ -309,18 +313,14 @@ pub fn battery_item(level: i32, status: &str) -> Item {
         "\u{f008b}",
         "\u{f0085}",
     ];
-    let step = ((level - 1) / 10).clamp(0, 9) as usize;
-    let state = if level <= 10 {
-        "critical"
-    } else if level <= 20 {
-        "warning"
-    } else {
-        ""
-    };
+    // Omarchy's Model.batteryIcon: floor(level / 10) of its ten steps; on
+    // power the charging set, full the plug; held at a charge limit ("Not
+    // charging") the plain level. No colours: Omarchy warns by notification.
+    let step = (level / 10).clamp(0, 9) as usize;
     match status {
         "Charging" => Item::new(CHARGING[step], "", &["charging"]),
-        "Full" | "Not charging" => Item::new("\u{f0085}", "", &["plugged"]),
-        _ => Item::new(LEVELS[step], "", &[state]),
+        "Full" => Item::new("\u{f0085}", "", &["plugged"]),
+        _ => Item::new(LEVELS[step], "", &[]),
     }
 }
 
@@ -588,8 +588,57 @@ fn updates() -> Item {
     )
 }
 
+/// How many pixels right of its advance's centre a 13px JetBrainsMono Nerd
+/// Font glyph draws its ink, rounded. Waybar centres the advance in the slot,
+/// so the open-panel line moves this far to sit under the icon you see (the
+/// "inkN" classes in style.css). Measured from the font and checked on the bar.
+/// Glyphs not listed (and plain text, like the clock) are centred already.
+pub fn ink_shift(text: &str) -> u8 {
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return 0;
+    };
+    match c as u32 {
+        0xe318 | 0xe31a | 0xe31d | 0xf027 | 0xf00b1 | 0xf01e7 | 0xf0200 | 0xf029a | 0xf02cb
+        | 0xf032a | 0xf036d | 0xf04c5 | 0xf050e | 0xf075a | 0xf0ec2 => 1,
+        0xe30d
+        | 0xe327
+        | 0xe32e
+        | 0xe333
+        | 0xe33d
+        | 0xe3ad
+        | 0xef59
+        | 0xf021
+        | 0xf31b
+        | 0xf0085..=0xf008b
+        | 0xf009b
+        | 0xf0379
+        | 0xf037a
+        | 0xf089c..=0xf089e
+        | 0xf091f
+        | 0xf0922
+        | 0xf0925
+        | 0xf0928
+        | 0xf092b
+        | 0xf092e
+        | 0xf092f
+        | 0xf16a3 => 2,
+        0xe302 | 0xe308 | 0xe30a | 0xe313 | 0xeee8 | 0xf028 => 3,
+        0xe346 => 4,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ink_shift_follows_the_glyph() {
+        assert_eq!(ink_shift("\u{f028}"), 3); // loud speaker
+        assert_eq!(ink_shift("\u{f026}"), 0); // quiet one fits its advance
+        assert_eq!(ink_shift("\u{f00b1}"), 1);
+        assert_eq!(ink_shift("Friday 20:27"), 0);
+    }
+
     use super::*;
 
     #[test]
@@ -617,9 +666,9 @@ mod tests {
     #[test]
     fn battery_steps() {
         assert_eq!(battery_item(100, "Discharging").text, "\u{f0079}");
-        assert_eq!(battery_item(55, "Discharging").text, "\u{f007f}"); // (55-1)/10 = step 5, as in bar-status
-        assert_eq!(battery_item(15, "Discharging").classes, vec!["warning"]);
-        assert_eq!(battery_item(5, "Discharging").classes, vec!["critical"]);
+        assert_eq!(battery_item(55, "Discharging").text, "\u{f007f}"); // floor(55 / 10) = step 5
+        assert_eq!(battery_item(60, "Discharging").text, "\u{f0080}"); // step 6, as Omarchy
+        assert_eq!(battery_item(80, "Not charging").text, "\u{f0082}"); // held at a limit
         assert_eq!(battery_item(0, "Discharging").text, "\u{f007a}");
         assert_eq!(battery_item(42, "Charging").classes, vec!["charging"]);
         assert_eq!(battery_item(100, "Full").classes, vec!["plugged"]);

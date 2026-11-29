@@ -73,10 +73,10 @@ tooltip {
 #workspaces button.urgent { color: @red; }
 #workspaces button:hover { background-color: @hover; color: @fg_bright; }
 
-/* Clock: "Tuesday 12:02", music icon beside it while something plays */
-#datetime { padding: 0 10px; }
-#datetime #custom-clock { color: @fg; padding: 0; }
-#datetime #custom-media { color: @accent; min-width: 0; padding: 0 2px 0 9px; }
+/* Clock: "Tuesday 12:02". The music icon is its own item beside it (only while
+   something plays), with its own hover, like Omarchy's separate media widget. */
+#custom-clock { color: @fg; padding: 0 10px; }
+#custom-media { color: @accent; }
 #custom-media.paused { color: @fg_dim; }
 
 /* Indicators before the clock (21px slots). Like Omarchy's indicators widget:
@@ -100,8 +100,6 @@ tooltip {
 #custom-sound.muted,
 #custom-bluetooth.off, #custom-bluetooth.disabled { color: @fg_dim; }
 
-#custom-battery.warning:not(.charging) { color: @yellow; }
-#custom-battery.critical:not(.charging) { color: @red; }
 #custom-battery { margin-right: 6px; }
 
 #custom-updates { color: @fg; }
@@ -110,31 +108,62 @@ tooltip {
    around custom modules, so match both. */
 #custom-logo:hover, #custom-network:hover, #custom-bluetooth:hover, #custom-battery:hover,
 #custom-sound:hover, #custom-monitor:hover, #custom-agents:hover, #custom-weather:hover,
-#custom-updates:hover, #custom-worldclock:hover, #custom-tray-chevron:hover, #custom-keyboard-layout:hover, #datetime:hover,
+#custom-updates:hover, #custom-worldclock:hover, #custom-tray-chevron:hover, #custom-keyboard-layout:hover,
+#custom-clock:hover, #custom-media:hover, box:hover > #custom-clock, box:hover > #custom-media,
 box:hover > #custom-logo, box:hover > #custom-network, box:hover > #custom-bluetooth,
 box:hover > #custom-battery, box:hover > #custom-sound, box:hover > #custom-monitor,
 box:hover > #custom-agents, box:hover > #custom-weather, box:hover > #custom-worldclock, box:hover > #custom-updates,
 box:hover > #custom-keyboard-layout, box:hover > #custom-tray-chevron { background-color: @hover; }
-#datetime #custom-clock:hover, #datetime #custom-media:hover,
-#datetime box:hover > #custom-media, #datetime box:hover > #custom-clock { background-color: transparent; }
 
-/* The item whose panel is open gets a short accent line under it, like Omarchy.
-   the panels tell the bar which one; see `nameplate bar`. */
+/* The item whose panel is open gets Omarchy's accent line under it (Bar.qml
+   openPanelIndicator): 2px tall with round ends, accent at 0.9, 2px above the
+   bar's bottom edge, max(10, 55% of the item) wide - 15px under a 27px icon,
+   12px under the 21px weather and world clock - and as wide as the text under
+   the clock. The panels tell the bar which one is open; see `nameplate bar`.
+   Two layers make the round ends: the whole line at 0.7 (what a 1px radius
+   leaves of the end pixels) and its middle on top, which adds up to 0.9. */
 #custom-clock.open, #custom-network.open, #custom-bluetooth.open,
-#custom-sound.open, #custom-battery.open, #custom-monitor.open, #custom-weather.open, #custom-worldclock.open,
-#custom-agents.open {
-  background-image: linear-gradient(@accent, @accent);
-  background-size: 14px 2px;
-  background-position: 50% 92%;
+#custom-sound.open, #custom-battery.open, #custom-monitor.open, #custom-weather.open,
+#custom-worldclock.open, #custom-agents.open, #custom-media.open {
+  background-image: linear-gradient(alpha(@accent, 0.667), alpha(@accent, 0.667)),
+                    linear-gradient(alpha(@accent, 0.7), alpha(@accent, 0.7));
+  background-size: 13px 2px, 15px 2px;
+  background-position: 50% 22px, 50% 22px;
   background-repeat: no-repeat;
 }
-/* Nerd Font glyphs draw wider than the advance Waybar centres them on (ink
-   starts at the advance's left edge and runs past its right), so a line centred
-   on the 27px slot sits left of the icon you see: Wi-Fi by ~2.5px, monitor,
-   agents and weather by ~2px, sound by ~1px at 13px, the same in JetBrains Mono
-   and Caskaydia Mono. Bluetooth and battery glyphs fit their advance, and the
-   clock is plain text, so those keep the centred line. Measured on the bar. */
-#custom-network.open, #custom-monitor.open, #custom-agents.open, #custom-weather.open {
-  background-position: calc(50% + 2px) 92%;
+#custom-weather.open, #custom-worldclock.open { background-size: 10px 2px, 12px 2px; }
+#custom-clock.open {
+  background-origin: content-box;
+  background-clip: content-box;
+  background-size: calc(100% - 2px) 2px, 100% 2px;
 }
-#custom-sound.open { background-position: calc(50% + 1px) 92%; }
+/* Nerd Font glyphs draw their ink right of the advance Waybar centres, by a
+   different amount per glyph (the loud speaker 3px, the quiet one none), so the
+   bar item names its shift ("ink1".."ink4", see bar::ink_shift) and the line
+   follows it, centred under the icon you see. The 21px slots are odd, so their
+   lines are placed in whole pixels rather than at 50%, which would blur them. */
+#custom-network.open.ink1, #custom-bluetooth.open.ink1, #custom-sound.open.ink1,
+#custom-battery.open.ink1, #custom-monitor.open.ink1, #custom-agents.open.ink1,
+#custom-media.open.ink1 {
+  background-position: calc(50% + 1px) 22px, calc(50% + 1px) 22px;
+}
+#custom-network.open.ink2, #custom-bluetooth.open.ink2, #custom-sound.open.ink2,
+#custom-battery.open.ink2, #custom-monitor.open.ink2, #custom-agents.open.ink2,
+#custom-media.open.ink2 {
+  background-position: calc(50% + 2px) 22px, calc(50% + 2px) 22px;
+}
+#custom-network.open.ink3, #custom-bluetooth.open.ink3, #custom-sound.open.ink3,
+#custom-battery.open.ink3, #custom-monitor.open.ink3, #custom-agents.open.ink3,
+#custom-media.open.ink3 {
+  background-position: calc(50% + 3px) 22px, calc(50% + 3px) 22px;
+}
+#custom-network.open.ink4, #custom-bluetooth.open.ink4, #custom-sound.open.ink4,
+#custom-battery.open.ink4, #custom-monitor.open.ink4, #custom-agents.open.ink4,
+#custom-media.open.ink4 {
+  background-position: calc(50% + 4px) 22px, calc(50% + 4px) 22px;
+}
+#custom-weather.open, #custom-worldclock.open { background-position: 6px 22px, 5px 22px; }
+#custom-weather.open.ink1, #custom-worldclock.open.ink1 { background-position: 7px 22px, 6px 22px; }
+#custom-weather.open.ink2, #custom-worldclock.open.ink2 { background-position: 8px 22px, 7px 22px; }
+#custom-weather.open.ink3, #custom-worldclock.open.ink3 { background-position: 9px 22px, 8px 22px; }
+#custom-weather.open.ink4, #custom-worldclock.open.ink4 { background-position: 10px 22px, 9px 22px; }

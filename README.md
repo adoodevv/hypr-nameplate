@@ -44,8 +44,9 @@ screensaver to GNOME. It doesn't use the PPA or install Hyprland.
 - **Lock screen:** like Omarchy's, a password field on your blurred wallpaper.
 - **Top bar:** workspaces, clock, world clock (the globe), weather, updates, toggles (night light, do not disturb,
   stay awake), a tray behind a chevron, AI agent stats, Bluetooth, Wi-Fi, sound, display and battery. Each icon opens
-  a panel. The calendar, world clock, weather, Bluetooth and network panels are ports of Omarchy 4.5's own, laid out
-  and sized to match them:
+  a panel, under its icon, whether you click it or open it from the menu or a shortcut. The calendar, world clock,
+  weather, Bluetooth, network, sound, display and battery panels are ports of Omarchy 4.5's own, laid out and sized
+  to match them:
   - **Weather:** now, how it feels, wind and humidity, and the next three days. Click the place to search for another.
   - **World clock** (Omarchy's Elsewhen): a card per city with its weather, its day and a strip of its daylight you
     can drag to move every clock. "+ Add a city" finds towns as well as zones; click the line at the top to say
@@ -54,6 +55,10 @@ screensaver to GNOME. It doesn't use the PPA or install Hyprland.
     Right-click the bar icon to switch the radio, which stays off after a reboot.
   - **Network:** ping, rates and addresses, the Wi-Fi band, the DNS provider, and known and other networks.
   - **Calendar:** ISO week numbers, the year's progress, Monday or Sunday first. Right-click the clock for other formats.
+  - **Sound:** a switch that mutes everything, output and input levels (with a live microphone meter), the devices,
+    and a slider for each app playing sound.
+  - **Display:** brightness, text size (GTK apps and the terminal), the scale presets, and screens on or off.
+  - **Battery:** charge, time left, size and cycles, and the power profiles.
 - **Main menu** (<kbd>Super</kbd> + <kbd>Space</kbd>) laid out like Omarchy's: apps, appearance (theme, font, gaps, dock,
   animations, lock-screen blur), setup, a hardware menu, install and remove (apt, snaps, Flathub), updates with a
   Timeshift snapshot first, and power.

@@ -22,7 +22,9 @@ mod menu;
 mod network;
 mod pickers;
 mod power;
+mod slider;
 mod sound;
+mod spots;
 mod weather;
 mod worldclock;
 
@@ -334,12 +336,10 @@ pub const OM_PADDING: u32 = 16;
 /// Where a panel sits.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Anchor {
-    /// Under the bar, at the right (the bar's panels).
-    Right,
     /// In the middle of the screen (app grid, clipboard, menus).
     Middle,
-    /// Under the bar, centred on the item clicked (Omarchy 4.5's popups);
-    /// opened from the keyboard, in the middle of the screen's top.
+    /// Under the bar, centred on the panel's bar icon (Omarchy 4.5's popups),
+    /// however it was opened: see `spots`.
     Under,
 }
 
@@ -350,7 +350,7 @@ pub trait Panel {
         300
     }
     fn anchor(&self) -> Anchor {
-        Anchor::Right
+        Anchor::Under
     }
     /// Dim the desktop behind it (the app grid, like Omarchy's).
     fn dim_backdrop(&self) -> bool {
@@ -423,6 +423,17 @@ fn open(kind: &str, route: Option<&str>, mark_x: Option<i32>) {
     let Some(panel) = build(kind, route) else {
         return;
     };
+    // Omarchy always opens a bar panel under its bar widget, even from the menu
+    // or a shortcut. A click tells us where that widget is; without one, use
+    // where it was last clicked, or failing that where the bar layout puts it.
+    let mark_x = if panel.anchor() != Anchor::Under {
+        mark_x
+    } else if let Some(x) = mark_x {
+        spots::remember(kind, x);
+        Some(x)
+    } else {
+        spots::recall(kind)
+    };
     let monitor = mark_x.and_then(monitor_at); // the screen whose bar was clicked
     let mut windows = vec![backdrop(monitor.as_ref(), panel.dim_backdrop())];
 
@@ -466,10 +477,6 @@ fn open(kind: &str, route: Option<&str>, mark_x: Option<i32>) {
     if panel.anchor() != Anchor::Middle {
         win.set_anchor(Edge::Top, true);
         win.set_layer_shell_margin(Edge::Top, 6);
-    }
-    if panel.anchor() == Anchor::Right {
-        win.set_anchor(Edge::Right, true);
-        win.set_layer_shell_margin(Edge::Right, 10);
     }
     if let (Anchor::Under, Some(x), Some(m)) = (panel.anchor(), mark_x, &monitor) {
         // Centred on the click, kept 5px inside the screen (Omarchy's cardOrigin).
@@ -771,6 +778,38 @@ pub fn later<T: 'static>(ms: u64, target: &Rc<T>, then: impl FnOnce(&Rc<T>) + 's
 }
 
 /// Python's str.capitalize: "spotify" -> "Spotify", "VLC" -> "Vlc".
+/// The theme's foreground as 0..1 RGB, for panels that draw with cairo.
+pub fn fg_rgb() -> (f64, f64, f64) {
+    sys::rgb(
+        &theme_colors()
+            .iter()
+            .find(|(n, _)| n == "foreground")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default(),
+    )
+}
+
+/// The theme's background as 0..1 RGB.
+pub fn bg_rgb() -> (f64, f64, f64) {
+    sys::rgb(
+        &theme_colors()
+            .iter()
+            .find(|(n, _)| n == "background")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default(),
+    )
+}
+
+/// Show or hide a widget that `show_all` must not bring back by itself.
+pub fn reveal(w: &impl IsA<gtk::Widget>, on: bool) {
+    w.set_no_show_all(!on);
+    if on {
+        w.show_all();
+    } else {
+        w.hide();
+    }
+}
+
 pub fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -801,6 +840,36 @@ pub fn out(program: &str, args: &[&str]) -> String {
     }
 }
 
+/// Whether a leave event still has the pointer over `w`. A button inside a
+/// row has its own input window, so pointing at it "leaves" the row with a
+/// Nonlinear detail even though the pointer never left the row's rectangle.
+pub fn still_inside(w: &impl IsA<gtk::Widget>, e: &gdk::EventCrossing) -> bool {
+    let (Some(top), Some(mut win)) = (w.toplevel(), e.window()) else {
+        return false;
+    };
+    let Some(top_win) = top.window() else {
+        return false;
+    };
+    // The event's window origin, in toplevel coordinates.
+    let (mut ox, mut oy) = (0, 0);
+    while win != top_win {
+        let (x, y) = win.position();
+        ox += x;
+        oy += y;
+        match win.parent() {
+            Some(p) => win = p,
+            None => return false,
+        }
+    }
+    let Some((wx, wy)) = w.translate_coordinates(&top, 0, 0) else {
+        return false;
+    };
+    let (ex, ey) = e.position();
+    let (x, y) = (ex + ox as f64 - wx as f64, ey + oy as f64 - wy as f64);
+    let a = w.allocation();
+    x >= 0.0 && y >= 0.0 && x < a.width() as f64 && y < a.height() as f64
+}
+
 pub fn clear(container: &gtk::Box) {
     for child in container.children() {
         container.remove(&child);
@@ -813,38 +882,12 @@ pub fn notify(title: &str, body: &str) {
 
 /// Nerd Font icons the panels use.
 pub mod icon {
-    pub const CHECK: &str = "\u{f012c}";
     pub const PLUS: &str = "\u{f0415}";
-    /// Volume low, medium, high.
-    pub const VOLUME: [&str; 3] = ["\u{f057f}", "\u{f0580}", "\u{f057e}"];
-    pub const MUTE: &str = "\u{f0581}";
-    pub const SPEAKER: &str = "\u{f04c3}";
-    pub const HEADPHONES: &str = "\u{f02cb}";
-    pub const MIXER: &str = "\u{f066a}";
-    pub const COG: &str = "\u{f0493}";
     pub const PREV: &str = "\u{f04ae}";
     pub const NEXT: &str = "\u{f04ad}";
     pub const PLAY: &str = "\u{f040a}";
     pub const PAUSE: &str = "\u{f03e4}";
     pub const MUSIC: &str = "\u{f075a}";
-    pub const CHARGING: &str = "\u{f0084}";
-    pub const LEAF: &str = "\u{f032a}";
-    pub const BALANCE: &str = "\u{f05d1}";
-    pub const ROCKET: &str = "\u{f0463}";
-    /// Battery from empty to full, in tenths.
-    pub const BATTERY: [&str; 11] = [
-        "\u{f008e}",
-        "\u{f007a}",
-        "\u{f007b}",
-        "\u{f007c}",
-        "\u{f007d}",
-        "\u{f007e}",
-        "\u{f007f}",
-        "\u{f0080}",
-        "\u{f0081}",
-        "\u{f0082}",
-        "\u{f0079}",
-    ];
     pub const CLIP: &str = "\u{f0147}";
     pub const IMAGE: &str = "\u{f02e9}";
     pub const TRASH: &str = "\u{f0a7a}";
