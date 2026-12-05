@@ -43,14 +43,16 @@ screensaver to GNOME. It doesn't use the PPA or install Hyprland.
   [terminaltexteffects](https://github.com/ChrisBuilds/terminaltexteffects), after 2.5 idle minutes (GNOME and Hyprland).
 - **Lock screen:** like Omarchy's, a password field on your blurred wallpaper.
 - **Top bar:** workspaces, clock, world clock (the globe), weather, updates, toggles (night light, do not disturb,
-  stay awake), a tray behind a chevron, AI agent stats, Bluetooth, Wi-Fi, sound, display and battery. Each icon opens
+  stay awake, screen recording, microphone: the ones that are on sit lit beside the clock; point just left of them
+  to see the rest and click one on), a tray behind a chevron, AI agent stats, Bluetooth, Wi-Fi, sound, display and battery. Each icon opens
   a panel, under its icon, whether you click it or open it from the menu or a shortcut. The calendar, world clock,
-  weather, Bluetooth, network, sound, display and battery panels are ports of Omarchy 4.5's own, laid out and sized
+  weather, Bluetooth, network, sound, display and battery panels are ports of Omarchy 4.6's own, laid out and sized
   to match them:
   - **Weather:** now, how it feels, wind and humidity, and the next three days. Click the place to search for another.
   - **World clock** (Omarchy's Elsewhen): a card per city with its weather, its day and a strip of its daylight you
     can drag to move every clock. "+ Add a city" finds towns as well as zones; click the line at the top to say
-    where you are.
+    where you are. Click the little globe (or press Space) and the list zooms into a globe you can spin and throw:
+    the day/night line, every zone's city gold by day, a click to see a city's time, "Jump to a city" for anywhere.
   - **Bluetooth:** searches while open; click to pair, connect or disconnect, point at a device to forget it.
     Right-click the bar icon to switch the radio, which stays off after a reboot.
   - **Network:** ping, rates and addresses, the Wi-Fi band, the DNS provider, and known and other networks.

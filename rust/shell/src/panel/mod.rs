@@ -17,6 +17,7 @@ mod calendar;
 mod clipboard;
 mod display;
 mod emoji;
+mod globe;
 mod media;
 mod menu;
 mod network;
@@ -457,7 +458,15 @@ fn open(kind: &str, route: Option<&str>, mark_x: Option<i32>) {
     win.add(&frame);
     {
         let panel = panel.clone();
-        win.connect_key_press_event(move |_, event| {
+        win.connect_key_press_event(move |w, event| {
+            // Escape in a text field is the field's first: it closes a search
+            // or a prompt, not the panel (this handler runs before the field's).
+            if event.keyval() == gdk::keys::constants::Escape
+                && w.focused_widget().is_some_and(|f| f.is::<gtk::Entry>())
+                && w.propagate_key_event(event)
+            {
+                return glib::Propagation::Stop;
+            }
             if panel.clone().on_key(event) {
                 return glib::Propagation::Stop;
             }

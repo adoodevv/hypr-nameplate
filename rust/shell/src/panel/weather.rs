@@ -13,6 +13,8 @@ use std::time::Duration;
 
 const MARKER: &str = "\u{f041}"; // nf-fa-map_marker
 const SAVING: &str = "\u{f0996}";
+/// Omarchy's "use my location" (crosshairs-gps).
+const AUTO: &str = "\u{f01a4}";
 
 pub struct Weather {
     root: gtk::Box,
@@ -23,7 +25,9 @@ pub struct Weather {
     place_text: gtk::Label,
     editor: gtk::Box,
     field: gtk::Entry,
+    auto_button: gtk::Button,
     clear_button: gtk::Button,
+    saving_mark: gtk::Label,
     stats: gtk::Box,
     feels: gtk::Label,
     wind: gtk::Label,
@@ -45,9 +49,10 @@ pub struct Weather {
 
 /// Omarchy's stat: a small spaced caption over a value.
 fn stat(caption: &str) -> (gtk::Box, gtk::Label) {
-    let col = vbox(5);
+    let col = vbox(4);
     col.pack_start(&label(caption, &["om-caption-small"]), false, false, 0);
     let value = label("", &["om-title"]);
+    value.set_margin_bottom(1);
     col.pack_start(&value, false, false, 0);
     (col, value)
 }
@@ -77,27 +82,66 @@ impl Weather {
         hero.pack_start(&left, false, false, 0);
 
         let right = vbox(12);
-        right.set_margin_end(20);
+        right.set_margin_end(21);
         right.set_valign(gtk::Align::Center);
         let place = gtk::EventBox::new();
         let place_row = hbox(6);
         place_row.pack_start(&label(MARKER, &["om-dim14", "om-body"]), false, false, 0);
         let place_text = label("", &["om-dim14", "om-body", "om-spaced"]);
         place_row.pack_start(&place_text, false, false, 0);
+        place_row.set_margin_top(1);
+        place_row.style_context().add_class("om-pull1");
         place.add(&place_row);
         right.pack_start(&place, false, false, 0);
 
-        let editor = hbox(6);
+        // Omarchy 4.6: the field as wide as the stats under it (190 at the
+        // least), its buttons inside on the right, so nothing moves when it
+        // takes the place line's spot.
+        let editor = hbox(0);
+        // Qt sets it 2px lower, the stats where they were.
+        editor.set_margin_top(2);
+        editor.style_context().add_class("om-pull2");
+        let field_box = gtk::Overlay::new();
         let field = gtk::Entry::new();
         field.style_context().add_class("om-field");
         field.set_placeholder_text(Some("Search city"));
         field.set_size_request(190, -1);
-        editor.pack_start(&field, false, false, 0);
-        let clear_button = gtk::Button::with_label("✕");
-        clear_button.style_context().add_class("om-clear");
-        clear_button.set_size_request(18, 18);
-        clear_button.set_valign(gtk::Align::Center);
-        editor.pack_start(&clear_button, false, false, 0);
+        // No wider than that of its own: the stats set the width.
+        field.set_width_chars(1);
+        field_box.add(&field);
+        let actions = hbox(2);
+        actions.set_halign(gtk::Align::End);
+        actions.set_valign(gtk::Align::Center);
+        actions.set_margin_end(4);
+        let small = |text: &str, tip: &str, extra: Option<&str>| {
+            let b = gtk::Button::with_label(text);
+            b.style_context().add_class("om-action");
+            b.style_context().add_class("om-action-22");
+            if let Some(c) = extra {
+                b.style_context().add_class(c);
+            }
+            b.set_tooltip_text(Some(tip));
+            b.set_can_focus(false);
+            b.connect_realize(|w| {
+                if let Some(win) = w.window() {
+                    win.set_cursor(gdk::Cursor::from_name(&w.display(), "pointer").as_ref());
+                }
+            });
+            b
+        };
+        let auto_button = small(AUTO, "Use my location", None);
+        let clear_button = small("✕", "Cancel", Some("om-action-small"));
+        actions.pack_start(&auto_button, false, false, 0);
+        actions.pack_start(&clear_button, false, false, 0);
+        field_box.add_overlay(&actions);
+        // Saving: a mark where the buttons were.
+        let saving_mark = label(SAVING, &["om-dim14", "om-body-small"]);
+        saving_mark.set_halign(gtk::Align::End);
+        saving_mark.set_valign(gtk::Align::Center);
+        saving_mark.set_margin_end(13);
+        saving_mark.set_no_show_all(true);
+        field_box.add_overlay(&saving_mark);
+        editor.pack_start(&field_box, true, true, 0);
         right.pack_start(&editor, false, false, 0);
 
         let stats = hbox(36);
@@ -135,7 +179,9 @@ impl Weather {
             place_text,
             editor,
             field,
+            auto_button,
             clear_button,
+            saving_mark,
             stats,
             feels,
             wind,
@@ -178,11 +224,17 @@ impl Weather {
             }
         });
         let weak = Rc::downgrade(self);
-        self.clear_button.connect_clicked(move |_| {
+        self.auto_button.connect_clicked(move |_| {
             if let Some(me) = weak.upgrade() {
                 if !me.saving.get() {
                     me.save(Place::default());
                 }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.clear_button.connect_clicked(move |_| {
+            if let Some(me) = weak.upgrade() {
+                me.cancel_editing();
             }
         });
         let weak = Rc::downgrade(self);
@@ -318,11 +370,25 @@ impl Weather {
     /// The place line or the search field, whichever is showing.
     fn sync_editor(self: &Rc<Self>) {
         let editing = self.editing.get();
+        // As wide as the stats it sits over, 190 at the least.
+        let stats_w = self.stats.allocated_width().max(self.stats.preferred_width().1);
+        self.field.set_size_request(stats_w.max(190), -1);
         reveal(&self.place, !editing && !self.place_text.text().is_empty());
         reveal(&self.editor, editing);
-        self.field.set_sensitive(!self.saving.get());
-        self.clear_button
-            .set_label(if self.saving.get() { SAVING } else { "✕" });
+        let saving = self.saving.get();
+        self.field.set_sensitive(!saving);
+        // "Use my location" only when a city is set; nothing but the mark while saving.
+        let configured = !weather::place().is_auto();
+        self.auto_button.set_visible(!saving && configured);
+        self.clear_button.set_visible(!saving);
+        self.saving_mark.set_visible(saving);
+        let ctx = self.field.style_context();
+        for c in ["om-field-room1", "om-field-room2"] {
+            ctx.remove_class(c);
+        }
+        if !saving {
+            ctx.add_class(if configured { "om-field-room2" } else { "om-field-room1" });
+        }
         self.show_found();
     }
 
@@ -369,6 +435,7 @@ impl Weather {
                 name: f.name,
                 latitude: Some(f.latitude),
                 longitude: Some(f.longitude),
+                country: f.country,
             },
             None => Place {
                 name: text,
@@ -465,6 +532,7 @@ impl Weather {
                             name: f.name.clone(),
                             latitude: Some(f.latitude),
                             longitude: Some(f.longitude),
+                            country: f.country.clone(),
                         });
                     }
                 });

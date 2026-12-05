@@ -83,12 +83,16 @@ pub fn item(name: &str) -> Option<Item> {
         "media" => media().open_when("media", ""),
         "keyboard" => keyboard(),
         "updates" => updates(),
+        n if n.starts_with("ind") => {
+            let k: usize = n[3..].parse().ok().filter(|k| (1..=SLOTS).contains(k))?;
+            slot(k)
+        }
         _ => return None,
     })
 }
 
 pub const NAMES: &str =
-    "logo power network bluetooth battery monitor clock worldclock weather awake nightlight dnd recording mic sound media keyboard updates";
+    "logo power network bluetooth battery monitor clock worldclock weather awake nightlight dnd recording mic sound media keyboard updates ind1..ind5";
 
 /// The Waybar signal each item listened on before it could watch for itself.
 /// `nameplate refresh` still sends it, for a bar config that runs items once.
@@ -363,6 +367,106 @@ fn worldclock() -> Item {
     Item::new("\u{f01e7}", "World clock", &[]).open_when("worldclock", "")
 }
 
+// ------------------------------------------------------------- indicators --
+//
+// Omarchy 4.6's indicators widget, in five fixed slots left of the clock: the
+// lit ones against the clock (the newest furthest out), the rest beyond them,
+// invisible until the pointer is over where they'd be. The slots always take
+// their room, so nothing moves when they show, and a click goes to whatever a
+// slot is showing. (A blank as wide on the clock's other side keeps the clock
+// centred, as Omarchy hangs the widget off the centre box.)
+
+/// The toggles, in Omarchy's order.
+pub const INDICATORS: [&str; 5] = ["recording", "nightlight", "dnd", "awake", "mic"];
+pub const SLOTS: usize = 5;
+
+fn order_file() -> std::path::PathBuf {
+    sys::home().join(".cache/nameplate/indicator-order")
+}
+
+fn is_on(it: &Item) -> bool {
+    it.classes.iter().any(|c| c == "on")
+}
+
+/// The slots left to right: empty ones first, then the unlit indicators
+/// (nearest the lit ones first, reading outward), then the lit ones in the
+/// order they came on, the first against the clock.
+pub fn indicator_layout() -> Vec<Option<(&'static str, Item)>> {
+    let states: Vec<(&'static str, Item)> = INDICATORS
+        .iter()
+        .filter_map(|n| Some((*n, item(n).filter(|it| !it.hidden)?)))
+        .collect();
+    let saved = sys::read(order_file()).unwrap_or_default();
+    let order = activation_order(&saved, &states);
+    let text = order.join(" ");
+    if text != saved.trim() {
+        let _ = sys::write_atomic(order_file(), &format!("{text}\n"));
+    }
+    arrange(&states, &order)
+}
+
+/// The lit ones in the order they came on: those already known keep their
+/// place, newly lit ones join at the far end.
+fn activation_order(saved: &str, states: &[(&'static str, Item)]) -> Vec<&'static str> {
+    let lit: Vec<&'static str> = states.iter().filter(|(_, it)| is_on(it)).map(|(n, _)| *n).collect();
+    let mut order: Vec<&'static str> = saved
+        .split_whitespace()
+        .filter_map(|w| lit.iter().find(|n| **n == w).copied())
+        .collect();
+    for n in &lit {
+        if !order.contains(n) {
+            order.push(n);
+        }
+    }
+    order
+}
+
+fn arrange(states: &[(&'static str, Item)], order: &[&'static str]) -> Vec<Option<(&'static str, Item)>> {
+    let unlit = states.iter().filter(|(_, it)| !is_on(it)).map(|(n, _)| *n);
+    let row: Vec<&'static str> = unlit.rev().chain(order.iter().rev().copied()).collect();
+    let mut out: Vec<Option<(&'static str, Item)>> = vec![None; SLOTS.saturating_sub(row.len())];
+    for n in row.into_iter().take(SLOTS) {
+        out.push(states.iter().find(|(m, _)| *m == n).cloned());
+    }
+    out
+}
+
+/// Slot `k` (1 is furthest from the clock): its indicator, named by class for
+/// the colours, or a blank that keeps the room.
+fn slot(k: usize) -> Item {
+    match indicator_layout().into_iter().nth(k - 1).flatten() {
+        Some((name, mut it)) => {
+            it.classes.push(name.to_string());
+            it
+        }
+        None => Item::new("\u{00a0}", "", &["empty"]),
+    }
+}
+
+/// A click on slot `k` toggles what it shows; a right-click on the
+/// microphone opens its settings.
+pub fn indicator_click(k: usize, right: bool) -> Result<(), String> {
+    let layout = indicator_layout();
+    let Some(Some((name, _))) = layout.get(k.wrapping_sub(1)) else {
+        return Ok(()); // a blank
+    };
+    let script = |s: &str| sys::spawn(sys::bin(s), &[]);
+    match (*name, right) {
+        ("mic", true) => sys::spawn("pavucontrol", &["--tab=4"]),
+        ("mic", false) => {
+            sys::output("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]);
+            crate::watch::refresh(&["mic"]);
+        }
+        (_, true) => {}
+        ("recording", _) => script("screenrecord"),
+        ("nightlight", _) => script("nightlight"),
+        ("dnd", _) => script("dnd"),
+        ("awake", _) => script("stay-awake"),
+        _ => {}
+    }
+    Ok(())
+}
+
 // --------------------------------------------------------- toggles (lit/off) --
 
 fn toggle(on: bool, icon: &str, on_tip: &str, off_tip: &str) -> Item {
@@ -626,6 +730,36 @@ pub fn ink_shift(text: &str) -> u8 {
         0xe302 | 0xe308 | 0xe30a | 0xe313 | 0xeee8 | 0xf028 => 3,
         0xe346 => 4,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod indicator_tests {
+    use super::*;
+
+    fn st(name: &'static str, on: bool) -> (&'static str, Item) {
+        (name, Item::new("x", "", &[if on { "on" } else { "off" }]))
+    }
+
+    #[test]
+    fn lit_against_the_clock_unlit_beyond() {
+        let states = [
+            st("recording", false),
+            st("nightlight", true),
+            st("dnd", true),
+            st("awake", false),
+        ];
+        // Night light came on first, then do not disturb.
+        let order = activation_order("nightlight", &states);
+        assert_eq!(order, ["nightlight", "dnd"]);
+        let row: Vec<Option<&str>> = arrange(&states, &order).iter().map(|s| s.as_ref().map(|s| s.0)).collect();
+        assert_eq!(
+            row,
+            [None, Some("awake"), Some("recording"), Some("dnd"), Some("nightlight")]
+        );
+        // Turned off and on again, it goes to the far end.
+        let order = activation_order("dnd", &states);
+        assert_eq!(order, ["dnd", "nightlight"]);
     }
 }
 

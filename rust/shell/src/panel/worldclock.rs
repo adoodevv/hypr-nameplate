@@ -6,6 +6,7 @@
 //! °F/°C. "+ Add a city" searches zones and places; click the line at the
 //! top to say where you are. The model is nameplate::elsewhen.
 
+use super::globe::{self, Globe};
 use super::{background, clear, hbox, label, later, vbox, Anchor, Panel, OM_PADDING};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib, pango};
@@ -24,6 +25,69 @@ const MARKER: (f64, f64, f64) = (
 );
 
 type Rgb = (f64, f64, f64);
+
+/// The globe's stage (Omarchy's globeStageHeight), its footer and the gap over the jump box.
+const GLOBE_STAGE: i32 = 378;
+const FOOTER: i32 = 34;
+/// The room over the stage for the first card's ×, which the globe keeps too.
+const STAGE_TOP: i32 = 11;
+/// The little globe's disc radius, where the big one grows from.
+const HERO_DISC_R: f64 = 14.5;
+
+/// Which city search: adding a city, "Where are you?", or the globe's jump.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Which {
+    Add,
+    Here,
+    Jump,
+}
+
+impl Which {
+    const ALL: [Which; 3] = [Which::Add, Which::Here, Which::Jump];
+}
+
+/// A card as it looked when the globe came in, knocked aside as an image.
+struct Shot {
+    surface: cairo::ImageSurface,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// The zoom between the list (0) and the globe (1) under way.
+struct ZoomAnim {
+    start: Instant,
+    from: f64,
+    to: f64,
+    ms: f64,
+}
+
+fn out_quart(t: f64) -> f64 {
+    1.0 - (1.0 - t).powi(4)
+}
+
+fn in_out_cubic(t: f64) -> f64 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// The globe's footer: the picked city, its time and whose it is, then its
+/// zone and offset (click to switch the offsets, as on the cards).
+struct Footer {
+    root: gtk::Box,
+    dot: gtk::DrawingArea,
+    name: gtk::Label,
+    clock: gtk::Label,
+    badge: gtk::Label,
+    zone: gtk::Label,
+    offset: gtk::Label,
+    row2: gtk::EventBox,
+    daylight: Cell<bool>,
+}
 
 fn now_ms() -> f64 {
     SystemTime::now()
@@ -145,6 +209,25 @@ pub struct WorldClock {
     here_search: Search,
     cards_box: gtk::Box,
     add_search: Search,
+    jump_search: Search,
+    /// The list or the globe (Omarchy 4.6's zoom between them).
+    stage: gtk::Box,
+    list_wrap: gtk::Box,
+    globe_stage: gtk::Overlay,
+    big: Rc<Globe>,
+    footer: Footer,
+    /// Over the whole panel while the zoom runs: the cards knocked aside and
+    /// the globe growing out of the little one, which may start above the stage.
+    anim: gtk::DrawingArea,
+    globe_mode: Cell<bool>,
+    zoom: Cell<f64>,
+    zoom_anim: RefCell<Option<ZoomAnim>>,
+    shots: RefCell<Vec<Shot>>,
+    list_h: Cell<f64>,
+    /// Cities jumped to on the globe; never saved.
+    session: RefCell<Vec<City>>,
+    zone_tab: String,
+    globe_probed: Cell<bool>,
     cards: RefCell<Vec<Rc<Card>>>,
     settings: RefCell<Settings>,
     probes: RefCell<HashMap<String, Probe>>,
@@ -158,6 +241,7 @@ pub struct WorldClock {
     focus: Cell<Option<usize>>,
     add_selected: Cell<bool>,
     spin: Cell<f64>,
+    hero_hot: Cell<bool>,
     spin_anim: RefCell<Option<(Instant, f64, f64, u64)>>,
     places: RefCell<HashMap<String, Vec<Option_>>>,
     place_wanted: RefCell<String>,
@@ -171,6 +255,9 @@ struct Search {
     root: gtk::Box,
     button: gtk::Button,
     field: gtk::Entry,
+    /// The field with its cancel cross inside on the right (Omarchy 4.6).
+    field_box: gtk::Overlay,
+    cancel: gtk::Button,
     list: gtk::Box,
     active: Cell<bool>,
     selected: Cell<usize>,
@@ -187,11 +274,25 @@ impl Search {
         }
         let field = gtk::Entry::new();
         field.style_context().add_class("om-field");
+        field.style_context().add_class("om-field-room1");
         field.set_placeholder_text(Some(placeholder));
-        root.pack_start(&field, false, false, 0);
+        let field_box = gtk::Overlay::new();
+        field_box.add(&field);
+        let cancel = gtk::Button::with_label("\u{2715}");
+        for c in ["om-action", "om-action-22", "om-action-small", "om-dim-action"] {
+            cancel.style_context().add_class(c);
+        }
+        cancel.set_tooltip_text(Some("Cancel"));
+        cancel.set_can_focus(false);
+        cancel.set_halign(gtk::Align::End);
+        cancel.set_valign(gtk::Align::Center);
+        cancel.set_margin_end(4);
+        pointer(&cancel);
+        field_box.add_overlay(&cancel);
+        root.pack_start(&field_box, false, false, 0);
         let list = vbox(2);
         root.pack_start(&list, false, false, 0);
-        field.set_no_show_all(true);
+        field_box.set_no_show_all(true);
         list.set_no_show_all(true);
         if button_text.is_none() {
             root.set_no_show_all(true);
@@ -200,10 +301,73 @@ impl Search {
             root,
             button,
             field,
+            field_box,
+            cancel,
             list,
             active: Cell::new(false),
             selected: Cell::new(0),
             matches: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Footer {
+    fn new() -> Footer {
+        let root = vbox(1);
+        root.set_size_request(-1, FOOTER);
+        root.set_valign(gtk::Align::Center);
+        let inner = vbox(1);
+        inner.set_valign(gtk::Align::Center);
+        let row1 = hbox(7);
+        row1.set_halign(gtk::Align::Center);
+        let named = hbox(4);
+        let dot = gtk::DrawingArea::new();
+        dot.set_size_request(6, 6);
+        dot.set_valign(gtk::Align::Center);
+        named.pack_start(&dot, false, false, 0);
+        let name = label("", &["om-caption", "om-demibold"]);
+        named.pack_start(&name, false, false, 0);
+        row1.pack_start(&named, false, false, 0);
+        let clock = label("", &["om-caption", "om-ew-dim"]);
+        row1.pack_start(&clock, false, false, 0);
+        let badge = label("", &["om-caption", "om-accent"]);
+        row1.pack_start(&badge, false, false, 0);
+        inner.pack_start(&row1, false, false, 0);
+        let row2 = gtk::EventBox::new();
+        row2.set_halign(gtk::Align::Center);
+        let r2 = hbox(6);
+        let zone = label("", &["om-caption", "om-ew-fainter", "om-ew-zone"]);
+        r2.pack_start(&zone, false, false, 0);
+        let offset = label("", &["om-caption", "om-ew-dim", "om-ew-off"]);
+        r2.pack_start(&offset, false, false, 0);
+        row2.add(&r2);
+        pointer(&row2);
+        {
+            let (z, o) = (zone.clone(), offset.clone());
+            row2.connect_enter_notify_event(move |_, _| {
+                z.style_context().add_class("om-ew-hot");
+                o.style_context().add_class("om-ew-hot");
+                glib::Propagation::Proceed
+            });
+            let (z, o) = (zone.clone(), offset.clone());
+            row2.connect_leave_notify_event(move |_, _| {
+                z.style_context().remove_class("om-ew-hot");
+                o.style_context().remove_class("om-ew-hot");
+                glib::Propagation::Proceed
+            });
+        }
+        inner.pack_start(&row2, false, false, 0);
+        root.pack_start(&inner, true, true, 0);
+        Footer {
+            root,
+            dot,
+            name,
+            clock,
+            badge,
+            zone,
+            offset,
+            row2,
+            daylight: Cell::new(false),
         }
     }
 }
@@ -217,7 +381,7 @@ impl WorldClock {
         let hero = vbox(2);
         hero.style_context().add_class("om-ew-hero");
         let caption = gtk::DrawingArea::new();
-        caption.set_size_request(-1, 19); // the arc's 6px rise and a 10px line
+        caption.set_size_request(-1, 21); // the arc's 6px rise and a 10px line, as Qt sets it
         caption.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
         hero.pack_start(&caption, false, false, 0);
         let title = hbox(9);
@@ -246,12 +410,65 @@ impl WorldClock {
 
         // Each card's × sits on its top edge, over the cards (see `outer`).
         let cards_box = vbox(6);
-        cards_box.set_margin_top(11); // room for the first card's ×, given back in CSS
+        cards_box.set_margin_top(STAGE_TOP); // room for the first card's ×, given back in CSS
         let list = vbox(14);
         list.pack_start(&cards_box, false, false, 0);
         let add_search = Search::new(Some("+  Add a city"), "Search cities…");
         list.pack_start(&add_search.root, false, false, 0);
-        root.pack_start(&list, false, false, 0);
+        let stage = vbox(0);
+        stage.pack_start(&list, false, false, 0);
+
+        // The globe's stage: the disc, its footer, then "Jump to a city",
+        // whose matches float over the globe so it never resizes mid-search.
+        let palette = Palette::now();
+        let big = Globe::new(
+            globe::Colors {
+                fg: palette.fg,
+                bg: palette.bg,
+                accent: palette.accent,
+                daylight: MARKER,
+            },
+            font_family(),
+        );
+        let globe_stage = gtk::Overlay::new();
+        globe_stage.set_size_request(-1, GLOBE_STAGE);
+        globe_stage.set_margin_top(STAGE_TOP);
+        let gcol = vbox(0);
+        gcol.pack_start(&big.area, true, true, 0);
+        let footer = Footer::new();
+        gcol.pack_start(&footer.root, false, false, 0);
+        let jump_search = Search::new(Some("Jump to a city"), "Search cities…");
+        jump_search.root.set_margin_top(4);
+        jump_search.root.remove(&jump_search.list);
+        gcol.pack_start(&jump_search.root, false, false, 0);
+        globe_stage.add(&gcol);
+        let results = vbox(0);
+        results.style_context().add_class("om-ew-jump-results");
+        results.set_valign(gtk::Align::End);
+        results.pack_start(&jump_search.list, false, false, 0);
+        jump_search.list.set_margin_start(4);
+        jump_search.list.set_margin_end(4);
+        jump_search.list.set_margin_top(4);
+        jump_search.list.set_margin_bottom(4);
+        globe_stage.add_overlay(&results);
+        {
+            // Over the field, whatever its height.
+            let results1 = results.clone();
+            jump_search.root.connect_size_allocate(move |_, a| {
+                let want = a.height() + 4 + 4;
+                if results1.margin_bottom() != want {
+                    results1.set_margin_bottom(want);
+                }
+            });
+            let results2 = results.clone();
+            jump_search.list.connect_show(move |_| results2.show());
+            let results3 = results.clone();
+            jump_search.list.connect_hide(move |_| results3.hide());
+        }
+        results.set_no_show_all(true);
+        globe_stage.set_no_show_all(true);
+        stage.pack_start(&globe_stage, false, false, 0);
+        root.pack_start(&stage, false, false, 0);
 
         // Omarchy follows its own language's format; English is en-US: 12-hour.
         let hour24_auto = false;
@@ -268,6 +485,8 @@ impl WorldClock {
             }
         };
         let outer = gtk::Overlay::new();
+        let anim = gtk::DrawingArea::new();
+        anim.set_no_show_all(true);
         root.set_margin_start(OM_PADDING as i32);
         root.set_margin_end(OM_PADDING as i32);
         root.set_margin_top(OM_PADDING as i32);
@@ -276,12 +495,27 @@ impl WorldClock {
         let me = Rc::new(WorldClock {
             outer,
             root,
-            palette: Palette::now(),
+            palette,
             caption,
             globe,
             here_search,
             cards_box,
             add_search,
+            jump_search,
+            stage,
+            list_wrap: list,
+            globe_stage,
+            big,
+            footer,
+            anim,
+            globe_mode: Cell::new(false),
+            zoom: Cell::new(0.0),
+            zoom_anim: RefCell::new(None),
+            shots: RefCell::new(Vec::new()),
+            list_h: Cell::new(0.0),
+            session: RefCell::new(Vec::new()),
+            zone_tab: sys::read("/usr/share/zoneinfo/zone1970.tab").unwrap_or_default(),
+            globe_probed: Cell::new(false),
             cards: RefCell::new(Vec::new()),
             settings: RefCell::new(ew::load()),
             probes: RefCell::new(HashMap::new()),
@@ -295,6 +529,7 @@ impl WorldClock {
             focus: Cell::new(None),
             add_selected: Cell::new(false),
             spin: Cell::new(0.0),
+            hero_hot: Cell::new(false),
             spin_anim: RefCell::new(None),
             places: RefCell::new(HashMap::new()),
             place_wanted: RefCell::new(String::new()),
@@ -302,8 +537,10 @@ impl WorldClock {
             place_debounce: RefCell::new(None),
         });
         me.wire_hero();
-        me.wire_search(true);
-        me.wire_search(false);
+        for w in Which::ALL {
+            me.wire_search(w);
+        }
+        me.wire_globe();
         me.wire_overlay();
         me.build_cards();
         me.probe();
@@ -313,6 +550,10 @@ impl WorldClock {
         glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {
             Some(me) => {
                 me.update();
+                if me.globe_mode.get() {
+                    me.big.set_now(now_ms());
+                    me.show_footer();
+                }
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,
@@ -322,8 +563,9 @@ impl WorldClock {
         background(ew::zone_catalog, move |cat| {
             if let Some(me) = weak.upgrade() {
                 *me.catalog.borrow_mut() = cat;
-                me.search_changed(true);
-                me.search_changed(false);
+                for w in Which::ALL {
+                    me.search_changed(w);
+                }
             }
         });
         me
@@ -432,9 +674,9 @@ impl WorldClock {
                 if me.focus.get().is_some() {
                     me.focus_on(None);
                 } else if me.here_search.active.get() {
-                    me.stop_search(true);
-                } else if !me.local_zone.borrow().is_empty() {
-                    me.start_search(true);
+                    me.stop_search(Which::Here);
+                } else if !me.local_zone.borrow().is_empty() && !me.globe_mode.get() {
+                    me.start_search(Which::Here);
                 }
             }
             glib::Propagation::Stop
@@ -445,7 +687,32 @@ impl WorldClock {
             if let Some(me) = weak.upgrade() {
                 let pal = me.palette;
                 let marker = me.focus_place();
-                draw_globe(area, cr, me.spin.get(), pal, marker);
+                let z = me.zoom.get();
+                let big_opacity = (z / 0.12).clamp(0.0, 1.0);
+                if big_opacity < 1.0 {
+                    cr.save().ok();
+                    cr.push_group();
+                    draw_globe(area, cr, me.spin.get(), pal, marker);
+                    let _ = cr.pop_group_to_source();
+                    let _ = cr.paint_with_alpha(1.0 - big_opacity);
+                    cr.restore().ok();
+                }
+                let cross = ((z - 0.2) / 0.35).clamp(0.0, 1.0);
+                if cross > 0.0 {
+                    let layout = area.create_pango_layout(Some("\u{00d7}"));
+                    let mut fd = pango::FontDescription::from_string(&font_family());
+                    let size = (area.allocated_width() as f64 * 0.8).round();
+                    fd.set_absolute_size(size * pango::SCALE as f64);
+                    layout.set_font_description(Some(&fd));
+                    let (_, ext) = layout.pixel_extents();
+                    let c = if me.hero_hot.get() { pal.fg } else { pal.dim };
+                    cr.set_source_rgba(c.0, c.1, c.2, cross);
+                    cr.move_to(
+                        (area.allocated_width() as f64 - ext.width() as f64) / 2.0 - ext.x() as f64,
+                        (area.allocated_height() as f64 - ext.height() as f64) / 2.0 - ext.y() as f64,
+                    );
+                    pangocairo::functions::show_layout(cr, &layout);
+                }
             }
             glib::Propagation::Stop
         });
@@ -530,6 +797,9 @@ impl WorldClock {
             cards.push(card);
         }
         *self.cards.borrow_mut() = cards;
+        // The zoom's layer, over the cards' × buttons.
+        self.outer.add_overlay(&self.anim);
+        self.outer.set_overlay_pass_through(&self.anim, true);
         self.outer.show_all();
         self.update();
     }
@@ -1236,28 +1506,34 @@ impl WorldClock {
 
     // ----------------------------------------------------------- searches --
 
-    fn search(&self, here: bool) -> &Search {
-        if here {
-            &self.here_search
-        } else {
-            &self.add_search
+    fn search(&self, which: Which) -> &Search {
+        match which {
+            Which::Here => &self.here_search,
+            Which::Add => &self.add_search,
+            Which::Jump => &self.jump_search,
         }
     }
 
-    fn wire_search(self: &Rc<Self>, here: bool) {
-        let s = self.search(here);
+    fn wire_search(self: &Rc<Self>, which: Which) {
+        let s = self.search(which);
         let weak = Rc::downgrade(self);
         s.button.connect_clicked(move |_| {
             if let Some(me) = weak.upgrade() {
-                me.start_search(here);
+                me.start_search(which);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        s.cancel.connect_clicked(move |_| {
+            if let Some(me) = weak.upgrade() {
+                me.stop_search(which);
             }
         });
         let weak = Rc::downgrade(self);
         s.field.connect_changed(move |_| {
             if let Some(me) = weak.upgrade() {
-                me.search(here).selected.set(0);
-                me.search_changed(here);
-                me.request_places(here);
+                me.search(which).selected.set(0);
+                me.search_changed(which);
+                me.request_places(which);
             }
         });
         let weak = Rc::downgrade(self);
@@ -1266,11 +1542,11 @@ impl WorldClock {
             let Some(me) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
-            let s = me.search(here);
+            let s = me.search(which);
             let n = s.matches.borrow().len();
             let key = e.keyval();
             if key == k::Escape {
-                me.stop_search(here);
+                me.stop_search(which);
             } else if key == k::Return || key == k::KP_Enter {
                 let pick = s
                     .matches
@@ -1278,13 +1554,13 @@ impl WorldClock {
                     .get(s.selected.get().min(n.saturating_sub(1)))
                     .cloned();
                 if let Some(m) = pick {
-                    me.pick(here, m);
+                    me.pick(which, m);
                 }
             } else if key == k::Up || key == k::Down {
                 if n > 0 {
                     let d = if key == k::Up { n - 1 } else { 1 };
                     s.selected.set((s.selected.get() + d) % n);
-                    me.show_matches(here);
+                    me.show_matches(which);
                 }
             } else {
                 return glib::Propagation::Proceed;
@@ -1293,36 +1569,41 @@ impl WorldClock {
         });
     }
 
-    fn start_search(self: &Rc<Self>, here: bool) {
-        self.stop_search(!here);
-        let s = self.search(here);
+    fn start_search(self: &Rc<Self>, which: Which) {
+        for other in Which::ALL {
+            if other != which {
+                self.stop_search(other);
+            }
+        }
+        let s = self.search(which);
         s.active.set(true);
         s.selected.set(0);
         s.field.set_text("");
         s.button.hide();
         for w in [
             s.root.upcast_ref::<gtk::Widget>(),
-            s.field.upcast_ref(),
+            s.field_box.upcast_ref(),
             s.list.upcast_ref(),
         ] {
             w.set_no_show_all(false);
             w.show();
         }
+        s.field_box.show_all();
         s.field.grab_focus();
-        self.search_changed(here);
+        self.search_changed(which);
     }
 
-    fn stop_search(self: &Rc<Self>, here: bool) {
-        let s = self.search(here);
+    fn stop_search(self: &Rc<Self>, which: Which) {
+        let s = self.search(which);
         if !s.active.replace(false) {
             return;
         }
         s.field.set_text("");
-        for w in [s.field.upcast_ref::<gtk::Widget>(), s.list.upcast_ref()] {
+        for w in [s.field_box.upcast_ref::<gtk::Widget>(), s.list.upcast_ref()] {
             w.set_no_show_all(true);
             w.hide();
         }
-        if here {
+        if which == Which::Here {
             s.root.set_no_show_all(true);
             s.root.hide();
         } else {
@@ -1337,22 +1618,25 @@ impl WorldClock {
         }
     }
 
-    fn search_changed(self: &Rc<Self>, here: bool) {
-        let s = self.search(here);
+    fn search_changed(self: &Rc<Self>, which: Which) {
+        let s = self.search(which);
         if !s.active.get() {
             return;
         }
-        let existing = if here {
-            Vec::new()
-        } else {
+        // Adding leaves out what's already there; the globe's jump reaches
+        // anywhere, five at most (Omarchy's jump box).
+        let existing = if which == Which::Add {
             self.settings.borrow().cities.clone()
+        } else {
+            Vec::new()
         };
+        let limit = if which == Which::Jump { 5 } else { 10 };
         let options = ew::zone_options(&self.catalog.borrow(), &existing);
         let q = s.field.text().to_string();
         let offline = ew::search_zones(&options, &q, 6);
         let key = place_key(&q);
         let places = self.places.borrow().get(&key).cloned().unwrap_or_default();
-        let matches = ew::merge_places(&offline, &places, &existing, 10);
+        let matches = ew::merge_places(&offline, &places, &existing, limit);
         // The offsets of what's listed, for "UTC+5:45".
         let unknown: Vec<String> = matches
             .iter()
@@ -1367,8 +1651,9 @@ impl WorldClock {
                     if let Some(me) = weak.upgrade() {
                         if !found.is_empty() {
                             me.probes.borrow_mut().extend(found);
-                            me.show_matches(true);
-                            me.show_matches(false);
+                            for w in Which::ALL {
+                                me.show_matches(w);
+                            }
                         }
                     }
                 },
@@ -1378,11 +1663,11 @@ impl WorldClock {
         if s.selected.get() >= s.matches.borrow().len() {
             s.selected.set(0);
         }
-        self.show_matches(here);
+        self.show_matches(which);
     }
 
-    fn show_matches(self: &Rc<Self>, here: bool) {
-        let s = self.search(here);
+    fn show_matches(self: &Rc<Self>, which: Which) {
+        let s = self.search(which);
         clear(&s.list);
         if !s.active.get() {
             return;
@@ -1433,13 +1718,13 @@ impl WorldClock {
             let pick = m.clone();
             b.connect_clicked(move |_| {
                 if let Some(me) = weak.upgrade() {
-                    me.pick(here, pick.clone());
+                    me.pick(which, pick.clone());
                 }
             });
             let weak = Rc::downgrade(self);
             b.connect_enter_notify_event(move |_, _| {
                 if let Some(me) = weak.upgrade() {
-                    let s = me.search(here);
+                    let s = me.search(which);
                     s.selected.set(i);
                     for (k, child) in s.list.children().iter().enumerate() {
                         let ctx = child.style_context();
@@ -1474,8 +1759,8 @@ impl WorldClock {
     }
 
     /// Ask the geocoder for places 300ms after the typing stops (three letters or more).
-    fn request_places(self: &Rc<Self>, here: bool) {
-        let key = place_key(&self.search(here).field.text());
+    fn request_places(self: &Rc<Self>, which: Which) {
+        let key = place_key(&self.search(which).field.text());
         if key.is_empty() || self.places.borrow().contains_key(&key) {
             return;
         }
@@ -1506,25 +1791,28 @@ impl WorldClock {
                 if let Some(me) = weak.upgrade() {
                     me.place_busy.set(false);
                     me.places.borrow_mut().insert(q, found);
-                    me.search_changed(true);
-                    me.search_changed(false);
+                    for w in Which::ALL {
+                        me.search_changed(w);
+                    }
                     me.lookup_places(); // the latest query wins
                 }
             },
         );
     }
 
-    fn pick(self: &Rc<Self>, here: bool, m: Option_) {
-        self.stop_search(here);
+    fn pick(self: &Rc<Self>, which: Which, m: Option_) {
+        self.stop_search(which);
         let mut city = City::new(&m.label, &m.value);
         city.lat = m.lat;
         city.lon = m.lon;
         city.region = m.region;
-        if here {
-            self.set_here(city);
-        } else {
-            let cities = ew::add_city(&self.settings.borrow().cities, city);
-            self.set_cities(cities);
+        match which {
+            Which::Here => self.set_here(city),
+            Which::Add => {
+                let cities = ew::add_city(&self.settings.borrow().cities, city);
+                self.set_cities(cities);
+            }
+            Which::Jump => self.jump_to(city),
         }
     }
 
@@ -1592,6 +1880,509 @@ impl WorldClock {
         self.save();
         self.build_cards();
         self.refresh_facts();
+    }
+
+    // --------------------------------------------------------- the globe --
+
+    fn wire_globe(self: &Rc<Self>) {
+        // The little globe opens and closes the big one (shift: a third the speed).
+        self.globe.add_events(
+            gdk::EventMask::BUTTON_PRESS_MASK
+                | gdk::EventMask::ENTER_NOTIFY_MASK
+                | gdk::EventMask::LEAVE_NOTIFY_MASK,
+        );
+        pointer(&self.globe);
+        let weak = Rc::downgrade(self);
+        self.globe.connect_button_press_event(move |_, e| {
+            if let Some(me) = weak.upgrade() {
+                if e.button() == 1 {
+                    let slow = e.state().contains(gdk::ModifierType::SHIFT_MASK);
+                    me.set_globe_mode(!me.globe_mode.get(), slow);
+                }
+            }
+            glib::Propagation::Stop
+        });
+        for hot in [true, false] {
+            let weak = Rc::downgrade(self);
+            let f = move |w: &gtk::DrawingArea, _: &gdk::EventCrossing| {
+                if let Some(me) = weak.upgrade() {
+                    me.hero_hot.set(hot);
+                    w.queue_draw();
+                }
+                glib::Propagation::Proceed
+            };
+            if hot {
+                self.globe.connect_enter_notify_event(f);
+            } else {
+                self.globe.connect_leave_notify_event(f);
+            }
+        }
+        // A city picked on the globe is picked in the list too; one tapped in
+        // this machine's zone becomes here.
+        let weak = Rc::downgrade(self);
+        self.big.on_select(move |label, zone| {
+            if let Some(me) = weak.upgrade() {
+                let i = me
+                    .settings
+                    .borrow()
+                    .cities
+                    .iter()
+                    .position(|c| c.label == label && c.id == zone);
+                if let Some(i) = i {
+                    if me.focus.get() != Some(i) {
+                        me.focus_on(Some(i));
+                    }
+                }
+                me.show_footer();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.big.on_tap(move |label, zone| {
+            if let Some(me) = weak.upgrade() {
+                me.claim_home(label, zone);
+                me.show_footer();
+            }
+        });
+        // The footer's offset switches the offsets, as on the cards.
+        let weak = Rc::downgrade(self);
+        self.footer.row2.connect_button_press_event(move |_, _| {
+            if let Some(me) = weak.upgrade() {
+                let utc = !me.settings.borrow().utc_offsets;
+                me.settings.borrow_mut().utc_offsets = utc;
+                me.save();
+                me.update();
+                me.show_footer();
+            }
+            glib::Propagation::Stop
+        });
+        let weak = Rc::downgrade(self);
+        self.footer.dot.connect_draw(move |w, cr| {
+            if let Some(me) = weak.upgrade() {
+                let size = w.allocated_width().min(w.allocated_height()) as f64;
+                let (cx, cy) = (w.allocated_width() as f64 / 2.0, w.allocated_height() as f64 / 2.0);
+                if me.footer.daylight.get() {
+                    set_rgb(cr, MARKER, 1.0);
+                    cr.arc(cx, cy, size / 2.0, 0.0, std::f64::consts::TAU);
+                    let _ = cr.fill();
+                } else {
+                    let pal = me.palette;
+                    set_rgb(cr, pal.fg, 0.22);
+                    cr.arc(cx, cy, size / 2.0, 0.0, std::f64::consts::TAU);
+                    let _ = cr.fill();
+                    let pts = ew::moon_outline(ew::moon_phase(now_ms()), size / 2.0, 20);
+                    if let Some(first) = pts.first() {
+                        cr.move_to(cx + first.0, cy + first.1);
+                        for p in &pts[1..] {
+                            cr.line_to(cx + p.0, cy + p.1);
+                        }
+                        cr.close_path();
+                        set_rgb(cr, pal.fg, 1.0);
+                        let _ = cr.fill();
+                    }
+                }
+            }
+            glib::Propagation::Stop
+        });
+        let weak = Rc::downgrade(self);
+        self.anim.connect_draw(move |_, cr| {
+            if let Some(me) = weak.upgrade() {
+                me.draw_zoom(cr);
+            }
+            glib::Propagation::Stop
+        });
+    }
+
+    /// The list zooms into the globe (800 ms) or back (500 ms).
+    fn set_globe_mode(self: &Rc<Self>, on: bool, slow: bool) {
+        if on == self.globe_mode.get() {
+            return;
+        }
+        if on {
+            self.add_selected.set(false);
+            self.update_add_cursor();
+            self.stop_search(Which::Here);
+            self.stop_search(Which::Add);
+            if self.zoom.get() == 0.0 {
+                self.take_shots();
+            }
+            self.sync_globe();
+            self.probe_globe();
+        } else {
+            self.stop_search(Which::Jump);
+        }
+        self.globe_mode.set(on);
+        let ms = if on { 800.0 } else { 500.0 } * if slow { 3.0 } else { 1.0 };
+        *self.zoom_anim.borrow_mut() = Some(ZoomAnim {
+            start: Instant::now(),
+            from: self.zoom.get(),
+            to: if on { 1.0 } else { 0.0 },
+            ms,
+        });
+        if on {
+            self.show_focus_on_globe();
+        }
+        self.list_wrap.hide();
+        self.globe_stage.hide();
+        self.big.transitioning.set(true);
+        self.anim.set_no_show_all(false);
+        self.anim.show();
+
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            let Some(me) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let done = {
+                let anim = me.zoom_anim.borrow();
+                let Some(a) = anim.as_ref() else {
+                    return glib::ControlFlow::Break;
+                };
+                let t = (a.start.elapsed().as_secs_f64() * 1000.0 / a.ms).min(1.0);
+                let e = if a.to > a.from { out_quart(t) } else { in_out_cubic(t) };
+                me.zoom.set(a.from + (a.to - a.from) * e);
+                t >= 1.0
+            };
+            let z = me.zoom.get();
+            let full = (GLOBE_STAGE + STAGE_TOP) as f64;
+            let h = me.list_h.get() + (full - me.list_h.get()) * z;
+            me.stage.set_size_request(-1, h.round().max(1.0) as i32);
+            me.anim.queue_draw();
+            me.globe.queue_draw();
+            if !done {
+                return glib::ControlFlow::Continue;
+            }
+            me.zoom_anim.borrow_mut().take();
+            me.finish_zoom();
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn finish_zoom(self: &Rc<Self>) {
+        self.big.transitioning.set(false);
+        self.anim.hide();
+        self.anim.set_no_show_all(true);
+        self.stage.set_size_request(-1, -1);
+        if self.globe_mode.get() {
+            self.globe_stage.set_no_show_all(false);
+            self.globe_stage.show_all();
+            self.jump_search.field_box.hide();
+            self.jump_search.list.hide();
+            self.show_footer();
+        } else {
+            self.globe_stage.set_no_show_all(true);
+            self.globe_stage.hide();
+            self.list_wrap.show();
+            self.shots.borrow_mut().clear();
+        }
+        self.globe.queue_draw();
+    }
+
+    /// The cards (and "Add a city") as they look now, to knock aside.
+    fn take_shots(&self) {
+        let mut shots = Vec::new();
+        let mut parts: Vec<gtk::Widget> = self.cards_box.children();
+        parts.push(self.add_search.root.clone().upcast());
+        for w in parts {
+            let a = w.allocation();
+            if a.width() <= 1 || a.height() <= 1 || !w.is_visible() {
+                continue;
+            }
+            let Some((x, y)) = w.translate_coordinates(&self.stage, 0, 0) else {
+                continue;
+            };
+            let Ok(surface) = cairo::ImageSurface::create(cairo::Format::ARgb32, a.width(), a.height())
+            else {
+                continue;
+            };
+            if let Ok(cr) = cairo::Context::new(&surface) {
+                w.draw(&cr);
+            }
+            shots.push(Shot {
+                surface,
+                x: x as f64,
+                y: y as f64,
+                w: a.width() as f64,
+                h: a.height() as f64,
+            });
+        }
+        self.list_h.set(self.list_wrap.allocated_height() as f64);
+        *self.shots.borrow_mut() = shots;
+    }
+
+    /// The canvas the disc sits in: the stage less the footer and the jump box.
+    fn disc_canvas(&self) -> (f64, f64) {
+        let jump = self.jump_search.root.preferred_height().1.max(30) + 4;
+        (
+            self.stage.allocated_width() as f64,
+            (GLOBE_STAGE - FOOTER - jump) as f64,
+        )
+    }
+
+    /// One frame of the zoom: the cards knocked aside one after another, the
+    /// globe grown from the little one in the header.
+    fn draw_zoom(&self, cr: &cairo::Context) {
+        let Some((sx, sy)) = self.stage.translate_coordinates(&self.outer, 0, 0) else {
+            return;
+        };
+        let (sx, sy) = (sx as f64, sy as f64);
+        let z = self.zoom.get();
+        let sw = self.stage.allocated_width() as f64;
+        let sh = self.stage.allocated_height() as f64;
+        let fall = self.list_h.get() + 220.0;
+        // The cards, clipped to the stage (12px over its top and right, for the ×s).
+        cr.save().ok();
+        cr.rectangle(sx, sy - 12.0, sw + 12.0, sh + 12.0);
+        cr.clip();
+        for (i, s) in self.shots.borrow().iter().enumerate() {
+            let p = ew::knock_at(i, z);
+            if p >= 1.0 {
+                continue;
+            }
+            let side = ew::knock_side(i);
+            cr.save().ok();
+            cr.translate(
+                sx + s.x + p * side * 95.0 + s.w / 2.0,
+                sy + s.y + p * p * fall + s.h / 2.0,
+            );
+            cr.rotate((p * side * ew::KNOCK_TILT).to_radians());
+            let k = 1.0 - ew::KNOCK_SHRINK * p;
+            cr.scale(k, k);
+            let _ = cr.set_source_surface(&s.surface, -s.w / 2.0, -s.h / 2.0);
+            let _ = cr.paint();
+            cr.restore().ok();
+        }
+        cr.restore().ok();
+        // The globe, scaled about its disc and carried from the little one.
+        let opacity = (z / 0.12).clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return;
+        }
+        let (cw, ch) = self.disc_canvas();
+        let (dcx, dcy) = (cw / 2.0, STAGE_TOP as f64 + ch / 2.0);
+        let r = Globe::radius(cw, ch);
+        let start = HERO_DISC_R / r;
+        let scale = start + (1.0 - start) * z;
+        let (hx, hy) = self
+            .globe
+            .translate_coordinates(&self.stage, 0, 0)
+            .map(|(x, y)| {
+                (
+                    x as f64 + self.globe.allocated_width() as f64 / 2.0,
+                    y as f64 + self.globe.allocated_height() as f64 / 2.0,
+                )
+            })
+            .unwrap_or((dcx, 0.0));
+        cr.save().ok();
+        cr.translate(
+            sx + dcx + (hx - dcx) * (1.0 - z),
+            sy + dcy + (hy - dcy) * (1.0 - z),
+        );
+        cr.scale(scale, scale);
+        cr.push_group();
+        self.big.paint(cr, cw, ch);
+        let _ = cr.pop_group_to_source();
+        let _ = cr.paint_with_alpha(opacity);
+        cr.restore().ok();
+    }
+
+    /// Home's coordinates: where "here" is known to be.
+    fn home_place(&self) -> Option<(f64, f64)> {
+        let zone = self.local_zone.borrow().clone();
+        if zone.is_empty() {
+            return None;
+        }
+        let label = self.home_city();
+        let s = self.settings.borrow();
+        let c = s
+            .here
+            .clone()
+            .filter(|h| h.id == zone)
+            .or_else(|| s.cities.iter().find(|c| c.id == zone && c.label == label).cloned())
+            .unwrap_or_else(|| City::new(&label, &zone));
+        c.coords()
+            .or_else(|| self.facts.borrow().get(&c.key()).map(|f| (f.lat, f.lon)))
+            .or_else(|| ew::zone_tab_coords(&self.zone_tab, &zone))
+    }
+
+    fn place_of(&self, c: &City) -> Option<(f64, f64)> {
+        c.coords()
+            .or_else(|| self.facts.borrow().get(&c.key()).map(|f| (f.lat, f.lon)))
+    }
+
+    /// Home, the globe's own cities, the tracked ones and those jumped to.
+    fn sync_globe(&self) {
+        let home = self.home_place().map(|(la, lo)| {
+            (self.home_city(), self.local_zone.borrow().clone(), la, lo, 0u8)
+        });
+        let s = self.settings.borrow();
+        let tracked: Vec<ew::GlobeCity> = s
+            .cities
+            .iter()
+            .filter_map(|c| {
+                let (la, lo) = self.place_of(c)?;
+                Some((c.label.clone(), c.id.clone(), la, lo, 0u8))
+            })
+            .collect();
+        let session: Vec<ew::GlobeCity> = self
+            .session
+            .borrow()
+            .iter()
+            .filter_map(|c| {
+                let (la, lo) = self
+                    .place_of(c)
+                    .or_else(|| ew::zone_tab_coords(&self.zone_tab, &c.id))?;
+                Some((c.label.clone(), c.id.clone(), la, lo, 1u8))
+            })
+            .collect();
+        let merged = ew::merge_cities(home.as_ref(), ew::globe_cities(), &tracked, &session);
+        let names = s.cities.iter().map(|c| c.label.clone()).collect();
+        drop(s);
+        let home_name = if home.is_some() { self.home_city() } else { String::new() };
+        self.big.set_cities(merged, &home_name, names);
+    }
+
+    /// The globe's zones' offsets, for the footer (once a showing).
+    fn probe_globe(self: &Rc<Self>) {
+        if self.globe_probed.replace(true) {
+            return;
+        }
+        let mut zones: Vec<String> = ew::globe_cities().iter().map(|c| c.1.clone()).collect();
+        zones.sort();
+        zones.dedup();
+        let weak = Rc::downgrade(self);
+        background(
+            move || ew::probe(&zones),
+            move |found| {
+                if let Some(me) = weak.upgrade() {
+                    me.probes.borrow_mut().extend(found);
+                    me.show_footer();
+                }
+            },
+        );
+    }
+
+    /// The globe opens on the list's picked city where it's known, else home.
+    fn show_focus_on_globe(self: &Rc<Self>) {
+        let focus = self
+            .focus
+            .get()
+            .and_then(|i| self.settings.borrow().cities.get(i).cloned());
+        if let Some(c) = focus {
+            if let Some(p) = self.place_of(&c) {
+                self.big.go_to(&c.label, &c.id, Some(p));
+                return;
+            }
+        }
+        if let Some((la, lo)) = self.home_place() {
+            let zone = self.local_zone.borrow().clone();
+            if let Some(i) = self.big.index_of(&self.home_city(), &zone) {
+                self.big.pick(i, true);
+            } else {
+                self.big.fly_to(la, lo);
+            }
+        }
+    }
+
+    /// A city tapped on the globe in this machine's zone becomes here.
+    fn claim_home(self: &Rc<Self>, label: &str, zone: &str) {
+        let local = self.local_zone.borrow().clone();
+        let chosen = self
+            .settings
+            .borrow()
+            .here
+            .clone()
+            .filter(|h| h.id == local)
+            .map(|h| h.label)
+            .unwrap_or_default();
+        let Some(stored) = ew::home_city_after_tap(label, zone, &chosen, &local) else {
+            return;
+        };
+        if stored.is_empty() {
+            self.set_here(City::new(&ew::label_for_zone(&local), &local));
+            return;
+        }
+        let known = {
+            let s = self.settings.borrow();
+            s.cities
+                .iter()
+                .chain(self.session.borrow().iter())
+                .find(|c| c.label == label && c.id == zone)
+                .cloned()
+        };
+        let mut pick = City::new(&stored, zone);
+        let place = known.as_ref().and_then(|k| self.place_of(k)).or_else(|| {
+            self.big
+                .index_of(label, zone)
+                .and_then(|_| self.big.selected())
+                .map(|c| (c.2, c.3))
+        });
+        if let Some((la, lo)) = place {
+            pick.lat = Some(la);
+            pick.lon = Some(lo);
+        }
+        if let Some(k) = known {
+            pick.region = k.region;
+        }
+        self.set_here(pick);
+        self.sync_globe();
+    }
+
+    /// The jump box's pick: there if it's on the globe, else it joins for now.
+    fn jump_to(self: &Rc<Self>, city: City) {
+        let place = city.coords();
+        if self.big.go_to(&city.label, &city.id, place) {
+            return;
+        }
+        let exists = self
+            .session
+            .borrow()
+            .iter()
+            .any(|c| c.label == city.label && c.id == city.id);
+        if !exists {
+            self.session.borrow_mut().push(city);
+        }
+        self.sync_globe();
+    }
+
+    fn show_footer(&self) {
+        let f = &self.footer;
+        let Some(c) = self.big.selected().filter(|_| self.globe_mode.get()) else {
+            f.root.set_opacity(0.0);
+            return;
+        };
+        f.root.set_opacity(1.0);
+        f.name.set_text(&c.0);
+        f.daylight.set(self.big.daylight_at(c.2, c.3));
+        f.dot.queue_draw();
+        let offset = self.probes.borrow().get(&c.1).map(|p| p.offset_minutes);
+        let hour24 = self.hour24();
+        f.clock.set_text(&offset.map_or(String::new(), |off| {
+            let p = ew::parts(now_ms(), off);
+            let t = ew::format_time(&p, hour24);
+            if hour24 {
+                t
+            } else {
+                format!("{t} {}", ew::meridiem(&p))
+            }
+        }));
+        f.badge.set_text(if self.big.is_home(&c.0) {
+            "home"
+        } else if self.big.is_tracked(&c.0) {
+            "tracked"
+        } else {
+            ""
+        });
+        f.zone.set_text(&c.1);
+        f.offset.set_text(&offset.map_or(String::new(), |off| {
+            if self.settings.borrow().utc_offsets {
+                ew::utc_label(off)
+            } else {
+                ew::relative_offset(off, self.local_offset())
+            }
+        }));
+        for l in [&f.clock, &f.badge, &f.offset] {
+            l.set_visible(!l.text().is_empty());
+        }
     }
 
     // ---------------------------------------------------------- the data --
@@ -1681,6 +2472,7 @@ impl WorldClock {
                     *me.facts.borrow_mut() = facts;
                     me.update();
                     me.globe.queue_draw();
+                    me.sync_globe();
                 }
             },
         );
@@ -1863,24 +2655,54 @@ impl Panel for WorldClock {
     }
     fn shown(self: Rc<Self>) {
         self.here_search.root.hide();
-        self.add_search.field.hide();
+        self.add_search.field_box.hide();
         self.add_search.list.hide();
+        self.jump_search.field_box.hide();
+        self.jump_search.list.hide();
     }
     fn on_key(self: Rc<Self>, event: &gdk::EventKey) -> bool {
         use gdk::keys::constants as k;
-        if self.here_search.active.get() || self.add_search.active.get() {
+        if Which::ALL.iter().any(|w| self.search(*w).active.get()) {
             return false; // the field has the keys
         }
         let key = event.keyval();
         let text = key.to_unicode().map(|c| c.to_ascii_lowercase());
         let alt = event.state().contains(gdk::ModifierType::MOD1_MASK);
+        // Escape unwinds one layer: a shifted time, the globe, then the panel.
         if key == k::Escape {
             if self.scrub.get() != 0.0 {
                 self.scrub.set(0.0);
                 self.update();
                 return true;
             }
+            if self.globe_mode.get() {
+                self.set_globe_mode(false, false);
+                return true;
+            }
             return false; // closes the panel
+        }
+        let globe = self.globe_mode.get();
+        // On the globe: "j" or "+" jumps, up and down walk the cities on it.
+        if globe && (text == Some('j') || text == Some('+')) {
+            self.start_search(Which::Jump);
+            return true;
+        }
+        if globe && (key == k::Down || key == k::Up || text == Some('k')) {
+            self.move_focus(if key == k::Down { 1 } else { -1 });
+            if self.add_selected.replace(false) {
+                self.update_add_cursor();
+                self.move_focus(if key == k::Down { 1 } else { -1 });
+            }
+            self.show_focus_on_globe();
+            return true;
+        }
+        if globe && matches!(text, Some('a') | Some('w') | Some('p')) {
+            return true;
+        }
+        // Space toggles the globe (Return, unless on "Add a city", does nothing).
+        if key == k::space && !self.add_selected.get() {
+            self.set_globe_mode(!globe, false);
+            return true;
         }
         if key == k::Down || text == Some('j') {
             self.move_focus(1);
@@ -1899,7 +2721,7 @@ impl Panel for WorldClock {
             self.update();
         } else if key == k::Return || key == k::KP_Enter || key == k::space {
             if self.add_selected.get() {
-                self.start_search(false);
+                self.start_search(Which::Add);
             }
         } else if key == k::Delete || key == k::BackSpace {
             if let (Some(i), false) = (self.focus.get(), self.add_selected.get()) {
@@ -1920,9 +2742,9 @@ impl Panel for WorldClock {
         } else if text == Some('t') {
             self.toggle_hour24();
         } else if text == Some('+') || text == Some('a') {
-            self.start_search(false);
+            self.start_search(Which::Add);
         } else if text == Some('w') {
-            self.start_search(true);
+            self.start_search(Which::Here);
         } else {
             return false;
         }

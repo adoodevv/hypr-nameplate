@@ -22,6 +22,19 @@ pub struct Place {
     pub name: String,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+    /// Its ISO 3166 code ("GH"), when picked from the search: it decides °F
+    /// or °C before (and without) wttr.in naming the country (Omarchy 4.6).
+    pub country: String,
+}
+
+/// An ISO 3166-1 alpha-2 code, upper-cased; anything else is unknown.
+pub fn country_code(value: &str) -> String {
+    let code = value.trim().to_uppercase();
+    if code.len() == 2 && code.chars().all(|c| c.is_ascii_uppercase()) {
+        code
+    } else {
+        String::new()
+    }
 }
 
 impl Place {
@@ -64,8 +77,11 @@ pub struct Report {
 }
 
 impl Report {
+    /// °F or °C: the picked place's country first, then the one wttr.in
+    /// named, then the measurement locale.
     pub fn imperial(&self) -> bool {
-        uses_imperial(&self.country)
+        let picked = place().country;
+        uses_imperial(if picked.is_empty() { &self.country } else { &picked })
     }
     /// The bar's text: the icon alone, like Omarchy's.
     pub fn icon(&self) -> &str {
@@ -84,10 +100,15 @@ fn cache_file() -> PathBuf {
 /// The stored place. An older plain-text weather-location (a city name) still counts.
 pub fn place() -> Place {
     if let Some(v) = sys::read(place_file()).and_then(|t| json::parse(&t)) {
+        // Coordinates off the globe count as none.
+        let la = v.get("latitude").and_then(Value::as_f64);
+        let lo = v.get("longitude").and_then(Value::as_f64);
+        let ok = matches!((la, lo), (Some(a), Some(o)) if a.abs() <= 90.0 && o.abs() <= 180.0);
         return Place {
             name: v.str_of("name").trim().to_string(),
-            latitude: v.get("latitude").and_then(Value::as_f64),
-            longitude: v.get("longitude").and_then(Value::as_f64),
+            latitude: la.filter(|_| ok),
+            longitude: lo.filter(|_| ok),
+            country: country_code(v.str_of("country")),
         };
     }
     Place {
@@ -112,6 +133,10 @@ pub fn set_place(p: &Place) -> std::io::Result<()> {
     let mut text = format!("{{\"name\": {}", json::quote(&p.name));
     if let Some((la, lo)) = p.coordinates() {
         text.push_str(&format!(", \"latitude\": {la}, \"longitude\": {lo}"));
+    }
+    let country = country_code(&p.country);
+    if !country.is_empty() {
+        text.push_str(&format!(", \"country\": {}", json::quote(&country)));
     }
     text.push_str("}\n");
     sys::write_atomic(place_file(), &text)
@@ -379,7 +404,9 @@ pub fn uses_imperial(country: &str) -> bool {
                 | "united states"
                 | "united states of america"
                 | "liberia"
+                | "lr"
                 | "myanmar"
+                | "mm"
                 | "burma"
         );
     }
@@ -388,7 +415,25 @@ pub fn uses_imperial(country: &str) -> bool {
         .filter_map(|k| std::env::var(k).ok())
         .find(|v| !v.is_empty())
         .unwrap_or_default();
-    locale.starts_with("en_US") || locale.starts_with("en_LR") || locale.starts_with("my")
+    locale_imperial(&locale)
+}
+
+/// Any language in the US, Liberia or Myanmar ("es_US.UTF-8"), or Burmese.
+fn locale_imperial(locale: &str) -> bool {
+    let l = locale.replace('.', "_");
+    let lang_len = l.chars().take_while(|c| c.is_ascii_alphabetic()).count();
+    let rest = &l[lang_len..];
+    if (2..=3).contains(&lang_len) && (rest.starts_with('_') || rest.starts_with('-')) {
+        let region: String = rest[1..].chars().take(2).collect::<String>().to_uppercase();
+        let after = rest[1..].chars().nth(2);
+        if ["US", "LR", "MM"].contains(&region.as_str())
+            && after.map_or(true, |c| matches!(c, '_' | '.' | '-' | '@'))
+        {
+            return true;
+        }
+    }
+    let lower = l.to_lowercase();
+    lower == "my" || lower.starts_with("my_") || lower.starts_with("my-")
 }
 
 pub fn to_unit(c: f64, imperial: bool) -> i64 {
@@ -437,6 +482,7 @@ pub struct Found {
     pub region: String,
     pub latitude: f64,
     pub longitude: f64,
+    pub country: String,
 }
 
 /// Open-Meteo's geocoder, five matches (what Omarchy's location field shows).
@@ -471,6 +517,7 @@ pub fn parse_found(text: &str) -> Vec<Found> {
                 region: region.join(", "),
                 latitude: r.get("latitude")?.as_f64()?,
                 longitude: r.get("longitude")?.as_f64()?,
+                country: country_code(r.str_of("country_code")),
             })
         })
         .collect()
@@ -528,15 +575,22 @@ pub fn cli(args: &[String]) -> Result<(), String> {
                 Some((a, b)) => (a.trim().parse().ok(), b.trim().parse().ok()),
                 None => (None, None),
             };
+            let country = rest
+                .iter()
+                .position(|a| *a == "--country")
+                .and_then(|i| rest.get(i + 1))
+                .map(|c| country_code(c))
+                .unwrap_or_default();
             set_place(&Place {
                 name: name.to_string(),
                 latitude,
                 longitude,
+                country,
             })
             .map_err(|e| e.to_string())
         }
         _ => Err(
-            "usage: nameplate weather [refresh | status | where [NAME [LAT,LON] | --clear]]".into(),
+            "usage: nameplate weather [refresh | status | where [NAME [LAT,LON] [--country CC] | --clear]]".into(),
         ),
     }
 }
@@ -577,10 +631,15 @@ mod tests {
     #[test]
     fn units_and_search() {
         assert!(uses_imperial("United States of America") && !uses_imperial("Ghana"));
+        assert!(uses_imperial("LR") && uses_imperial("mm") && !uses_imperial("GH"));
+        assert!(locale_imperial("es_US.UTF-8") && locale_imperial("en_US") && locale_imperial("my_MM"));
+        assert!(!locale_imperial("en_GB.UTF-8") && !locale_imperial("en_USA") && !locale_imperial("C"));
+        assert_eq!(country_code(" gh "), "GH");
+        assert_eq!(country_code("Ghana"), "");
         assert_eq!(to_unit(29.4, false), 29);
         assert_eq!(to_unit(0.0, true), 32);
         let found = parse_found(
-            r#"{"results":[{"name":"Accra","admin1":"Greater Accra","country":"Ghana","latitude":5.556,"longitude":-0.1969},{"name":"no coords"}]}"#,
+            r#"{"results":[{"name":"Accra","admin1":"Greater Accra","country":"Ghana","country_code":"GH","latitude":5.556,"longitude":-0.1969},{"name":"no coords"}]}"#,
         );
         assert_eq!(
             found,
@@ -588,7 +647,8 @@ mod tests {
                 name: "Accra".into(),
                 region: "Greater Accra, Ghana".into(),
                 latitude: 5.556,
-                longitude: -0.1969
+                longitude: -0.1969,
+                country: "GH".into(),
             }]
         );
         assert_eq!(percent_encode("São Paulo"), "S%C3%A3o%20Paulo");

@@ -17,7 +17,8 @@
     "custom/media",
     "custom/worldclock",
     "custom/weather",
-    "custom/updates"
+    "custom/updates",
+    "custom/ind-balance"
   ],
   "modules-right": [
     "group/tray-drawer",
@@ -29,16 +30,19 @@
     "custom/monitor",
     "custom/battery"
   ],
-  // Toggles: the ones that are on stay lit; hover the space before the clock to
-  // see the rest faded, then click one to switch it on (style.css)
+  // Toggles (Omarchy 4.6's indicators): five slots before the clock, the lit
+  // ones against it, the rest beyond, showing faded only while the pointer is
+  // where they'd be; click one to switch it. The slots always keep their room,
+  // so nothing moves, and ind-balance keeps as much on the other side so the
+  // clock stays centred (style.css).
   "group/indicators": {
     "orientation": "inherit",
     "modules": [
-      "custom/recording",
-      "custom/nightlight",
-      "custom/dnd",
-      "custom/awake",
-      "custom/mic"
+      "custom/ind1",
+      "custom/ind2",
+      "custom/ind3",
+      "custom/ind4",
+      "custom/ind5"
     ]
   },
   // App icons tucked behind a chevron; hover it to slide them out
@@ -53,6 +57,45 @@
       "custom/tray-chevron",
       "tray"
     ]
+  },
+  "custom/ind1": {
+    "exec": "exec ~/.config/nameplate/bin/nameplate bar ind1 --watch",
+    "return-type": "json",
+    "format": "{}",
+    "on-click": "~/.config/nameplate/bin/nameplate indicator click 1",
+    "on-click-right": "~/.config/nameplate/bin/nameplate indicator rclick 1"
+  },
+  "custom/ind2": {
+    "exec": "exec ~/.config/nameplate/bin/nameplate bar ind2 --watch",
+    "return-type": "json",
+    "format": "{}",
+    "on-click": "~/.config/nameplate/bin/nameplate indicator click 2",
+    "on-click-right": "~/.config/nameplate/bin/nameplate indicator rclick 2"
+  },
+  "custom/ind3": {
+    "exec": "exec ~/.config/nameplate/bin/nameplate bar ind3 --watch",
+    "return-type": "json",
+    "format": "{}",
+    "on-click": "~/.config/nameplate/bin/nameplate indicator click 3",
+    "on-click-right": "~/.config/nameplate/bin/nameplate indicator rclick 3"
+  },
+  "custom/ind4": {
+    "exec": "exec ~/.config/nameplate/bin/nameplate bar ind4 --watch",
+    "return-type": "json",
+    "format": "{}",
+    "on-click": "~/.config/nameplate/bin/nameplate indicator click 4",
+    "on-click-right": "~/.config/nameplate/bin/nameplate indicator rclick 4"
+  },
+  "custom/ind5": {
+    "exec": "exec ~/.config/nameplate/bin/nameplate bar ind5 --watch",
+    "return-type": "json",
+    "format": "{}",
+    "on-click": "~/.config/nameplate/bin/nameplate indicator click 5",
+    "on-click-right": "~/.config/nameplate/bin/nameplate indicator rclick 5"
+  },
+  "custom/ind-balance": {
+    "format": "\u00a0",
+    "tooltip": false
   },
   "custom/tray-chevron": {
     "format": "\uf053",
@@ -159,30 +202,6 @@
     "on-scroll-up": "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+; pkill -RTMIN+9 waybar",
     "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-; pkill -RTMIN+9 waybar"
   },
-  "custom/recording": {
-    "exec": "exec ~/.config/nameplate/bin/nameplate bar recording --watch",
-    "return-type": "json",
-    "format": "{}",
-    "on-click": "~/.config/nameplate/bin/screenrecord"
-  },
-  "custom/dnd": {
-    "exec": "exec ~/.config/nameplate/bin/nameplate bar dnd --watch",
-    "return-type": "json",
-    "format": "{}",
-    "on-click": "~/.config/nameplate/bin/dnd"
-  },
-  "custom/awake": {
-    "exec": "exec ~/.config/nameplate/bin/nameplate bar awake --watch",
-    "return-type": "json",
-    "format": "{}",
-    "on-click": "~/.config/nameplate/bin/stay-awake"
-  },
-  "custom/nightlight": {
-    "exec": "exec ~/.config/nameplate/bin/nameplate bar nightlight --watch",
-    "return-type": "json",
-    "format": "{}",
-    "on-click": "~/.config/nameplate/bin/nightlight"
-  },
   // Omarchy's weather: the icon alone. Left: forecast panel; right: the weather
   // as a notification; middle: fetch again.
   "custom/weather": {
@@ -201,13 +220,6 @@
     "signal": 15,
     "format": "{}",
     "on-click": "~/.config/nameplate/bin/update"
-  },
-  "custom/mic": {
-    "exec": "exec ~/.config/nameplate/bin/nameplate bar mic --watch",
-    "return-type": "json",
-    "format": "{}",
-    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle; pkill -RTMIN+13 waybar",
-    "on-click-right": "pavucontrol --tab=4"
   },
   "custom/agents": {
     "exec": "~/.config/nameplate/bin/nameplate-agents",

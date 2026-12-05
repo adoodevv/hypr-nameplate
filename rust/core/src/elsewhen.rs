@@ -1260,6 +1260,188 @@ pub fn globe_cities() -> &'static [GlobeCity] {
     })
 }
 
+/// The sun's height over (lat, lon) in degrees, below the horizon negative.
+pub fn solar_elevation(lat: f64, lon: f64, sub: (f64, f64)) -> f64 {
+    let cosz = (lat * DEG).sin() * (sub.0 * DEG).sin()
+        + (lat * DEG).cos() * (sub.0 * DEG).cos() * ((lon - sub.1) * DEG).cos();
+    cosz.clamp(-1.0, 1.0).asin() / DEG
+}
+
+/// -0.833 allows for refraction and the sun's disc, as sunrise tables do.
+pub fn is_daylight(lat: f64, lon: f64, sub: (f64, f64)) -> bool {
+    solar_elevation(lat, lon, sub) > -0.833
+}
+
+/// The great circle 90 degrees from the subsolar point: the day/night line,
+/// as (lat, lon) points.
+pub fn terminator(sub: (f64, f64), steps: usize) -> Vec<(f64, f64)> {
+    let cross = |u: [f64; 3], v: [f64; 3]| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let norm = |v: [f64; 3]| {
+        let m = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let m = if m == 0.0 { 1.0 } else { m };
+        [v[0] / m, v[1] / m, v[2] / m]
+    };
+    let (slat, slon) = (sub.0 * DEG, sub.1 * DEG);
+    let s = [slat.cos() * slon.cos(), slat.cos() * slon.sin(), slat.sin()];
+    let up = if s[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let a = norm(cross(up, s));
+    let b = norm(cross(s, a));
+    (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64 * 2.0 * PI;
+            let v = [
+                a[0] * t.cos() + b[0] * t.sin(),
+                a[1] * t.cos() + b[1] * t.sin(),
+                a[2] * t.cos() + b[2] * t.sin(),
+            ];
+            (v[2].asin() / DEG, v[1].atan2(v[0]) / DEG)
+        })
+        .collect()
+}
+
+/// A city on the drawn globe: its place in the cities list and on the disc.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plot {
+    pub index: usize,
+    pub x: f64,
+    pub y: f64,
+    pub cosc: f64,
+    pub rank: u8,
+    pub keep: bool,
+}
+
+/// Keep points, in priority order, that clear every kept point by `min`;
+/// those marked `keep` always survive.
+pub fn declutter(points: &[Plot], min: f64) -> Vec<Plot> {
+    let mut kept: Vec<Plot> = Vec::new();
+    for p in points {
+        if p.keep || !kept.iter().any(|k| (p.x - k.x).hypot(p.y - k.y) < min) {
+            kept.push(*p);
+        }
+    }
+    kept
+}
+
+/// A placed name: which city, and its box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub index: usize,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Names beside their dots, the most important first, none overlapping;
+/// one that would run past `max_x` goes on the left of its dot.
+/// (index, name length, x, y, rank, cosc)
+pub fn layout_labels(
+    candidates: &[(usize, usize, f64, f64, u8, f64)],
+    char_w: f64,
+    line_h: f64,
+    limit: usize,
+    max_x: f64,
+    gap: f64,
+) -> Vec<Placed> {
+    let mut sorted = candidates.to_vec();
+    sorted.sort_by(|p, q| p.4.cmp(&q.4).then(q.5.total_cmp(&p.5)));
+    let mut placed: Vec<Placed> = Vec::new();
+    for (index, len, cx, cy, _, _) in sorted {
+        let w = len as f64 * char_w;
+        let mut x = cx + gap;
+        if x + w > max_x {
+            x = cx - gap - w;
+        }
+        let b = Placed { index, x, y: cy - line_h / 2.0, w, h: line_h };
+        if placed
+            .iter()
+            .any(|o| b.x < o.x + o.w && b.x + b.w > o.x && b.y < o.y + o.h && b.y + b.h > o.y)
+        {
+            continue;
+        }
+        placed.push(b);
+        if limit > 0 && placed.len() >= limit {
+            break;
+        }
+    }
+    placed
+}
+
+/// Signed degrees in (-180, 180] to turn from one longitude to another.
+pub fn shortest_turn(from: f64, to: f64) -> f64 {
+    let d = ((to - from) % 360.0 + 360.0) % 360.0;
+    if d > 180.0 {
+        d - 360.0
+    } else {
+        d
+    }
+}
+
+/// Home first, then the globe's own cities, then tracked and session ones
+/// with coordinates; one per name.
+pub fn merge_cities(
+    home: Option<&GlobeCity>,
+    built_in: &[GlobeCity],
+    tracked: &[GlobeCity],
+    session: &[GlobeCity],
+) -> Vec<GlobeCity> {
+    let mut out: Vec<GlobeCity> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |c: &GlobeCity| {
+        if seen.insert(c.0.to_lowercase()) {
+            out.push(c.clone());
+        }
+    };
+    if let Some(h) = home {
+        add(h);
+    }
+    for c in built_in.iter().chain(tracked).chain(session) {
+        add(c);
+    }
+    out
+}
+
+/// A city tapped on the globe in this machine's zone becomes here: Some(name)
+/// to store, Some("") to go back to the zone's own city, None for no change.
+pub fn home_city_after_tap(label: &str, zone: &str, chosen: &str, local: &str) -> Option<String> {
+    let name = label.trim();
+    if name.is_empty() || local.is_empty() || zone != local {
+        return None;
+    }
+    let zone_city = label_for_zone(local);
+    let current = if chosen.trim().is_empty() { zone_city.as_str() } else { chosen.trim() };
+    if name == current {
+        return None;
+    }
+    Some(if name == zone_city { String::new() } else { name.to_string() })
+}
+
+// The list's rows knocked aside one after another as the globe comes in,
+// alternating sides (Elsewhen's knock).
+const KNOCK_STAGGER: f64 = 0.09;
+const KNOCK_MAX_LEAD: f64 = 0.5;
+pub const KNOCK_TILT: f64 = 14.0;
+pub const KNOCK_SHRINK: f64 = 0.18;
+
+pub fn knock_at(index: usize, zoom: f64) -> f64 {
+    let lead = KNOCK_MAX_LEAD.min(index as f64 * KNOCK_STAGGER);
+    ((zoom - lead) / (1.0 - lead)).clamp(0.0, 1.0)
+}
+
+pub fn knock_side(index: usize) -> f64 {
+    if index % 2 == 0 {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
 // --------------------------------------------------------------- weather --
 
 /// Each city's temperature (°C) and WMO weather code, kept 20 minutes.
@@ -1545,6 +1727,33 @@ mod tests {
         assert_eq!(parse_offset("-0330"), Some(-210));
         assert_eq!(scrub_label(200.0), "+3h 20m");
         assert_eq!(scrub_delta(0.0, 1380.0), 60.0);
+    }
+
+    #[test]
+    fn globe_model() {
+        // Noon at Greenwich on an equinox: lit there, dark on the far side.
+        let sub = (0.0, 0.0);
+        assert!(is_daylight(51.5, 0.0, sub) && !is_daylight(0.0, 180.0, sub));
+        let line = terminator(sub, 4);
+        assert_eq!(line.len(), 5);
+        assert!(line.iter().all(|(la, lo)| (solar_elevation(*la, *lo, sub)).abs() < 1e-6));
+        assert_eq!(shortest_turn(170.0, -170.0), 20.0);
+        assert_eq!(shortest_turn(-170.0, 170.0), -20.0);
+        assert_eq!(knock_at(0, 0.5), 0.5);
+        assert_eq!(knock_at(10, 0.5), 0.0);
+        let p = |i, x, keep| Plot { index: i, x, y: 0.0, cosc: 1.0, rank: 1, keep };
+        let kept = declutter(&[p(0, 0.0, false), p(1, 5.0, false), p(2, 5.0, true), p(3, 30.0, false)], 19.0);
+        assert_eq!(kept.iter().map(|k| k.index).collect::<Vec<_>>(), [0, 2, 3]);
+        let placed = layout_labels(&[(0, 5, 100.0, 0.0, 0, 1.0), (1, 5, 100.0, 2.0, 1, 1.0)], 6.0, 13.0, 14, 120.0, 6.0);
+        assert_eq!(placed.len(), 1);
+        assert!(placed[0].x < 100.0, "runs past the edge: placed left");
+        let home = ("Kumasi".to_string(), "Africa/Accra".to_string(), 6.7, -1.6, 0u8);
+        let merged = merge_cities(Some(&home), globe_cities(), &[], &[]);
+        assert_eq!(merged[0].0, "Kumasi");
+        assert!(merged.len() > 50);
+        assert_eq!(home_city_after_tap("Kumasi", "Africa/Accra", "", "Africa/Accra").as_deref(), Some("Kumasi"));
+        assert_eq!(home_city_after_tap("Accra", "Africa/Accra", "Kumasi", "Africa/Accra").as_deref(), Some(""));
+        assert_eq!(home_city_after_tap("Lagos", "Africa/Lagos", "", "Africa/Accra"), None);
     }
 
     #[test]

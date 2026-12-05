@@ -151,6 +151,10 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
   font-size: 12px; padding: 7px 10px; min-height: 0;
   background-color: alpha(@fg, 0.04); border: 1px solid alpha(@fg, 0.4); color: @fg;
 }
+/* Selected text: the foreground at 35% under it, as Omarchy's fields. */
+.om entry.om-field selection { background-color: alpha(@fg, 0.35); color: @fg; }
+.om .om-pull2 { margin-bottom: -2px; }
+.om .om-pull1 { margin-bottom: -1px; }
 .om entry.om-field:hover, .om entry.om-field:focus { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
 .om entry.om-field image { color: @om_dim16; }
 .om button.om-clear { padding: 0; min-width: 18px; min-height: 18px; }
@@ -163,6 +167,11 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
 /* Elsewhen dims with darker(fg, 1.55) and darker(fg, 2.1) */
 .om .om-ew-dim { color: @om_dim155; }
 .om .om-ew-fainter { color: @om_dim21; }
+/* The globe's footer: its zone and offset brighten when pointed at; the jump
+   box's matches float over the globe on the panel's own background. */
+.om .om-ew-zone.om-ew-hot { color: @om_dim155; }
+.om .om-ew-off.om-ew-hot { color: @fg; }
+.om .om-ew-jump-results { background-color: @bg; }
 .om .om-ew-fg, .om .om-ew-fg label { color: @fg; }
 .om .om-ew-hot .om-ew-abbr { color: @om_dim155; }
 .om .om-ew-hot .om-ew-off { color: @fg; }
@@ -170,7 +179,7 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
 /* The cards' overlay starts 11px early, so a × can sit on the first card's top edge */
 .om .om-ew-hero { margin-bottom: -11px; }
 /* Omarchy's bordered Button and its cursor row (CursorSurface) */
-.om button.om-bordered { padding: 7px 10px; border: 1px solid alpha(@fg, 0.4); }
+.om button.om-bordered { padding: 6px 10px; border: 1px solid alpha(@fg, 0.4); }
 .om button.om-bordered label { font-size: 11px; }
 .om button.om-bordered:hover, .om button.om-bordered.om-cursor { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
 .om button.om-match { padding: 0; border: 1px solid transparent; }
@@ -239,6 +248,13 @@ label.om-tip { background-color: @bg; color: @fg; border: 1px solid @fg; padding
 .om button.om-pill:hover, .om button.om-pill.om-cursor { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
 /* The Wi-Fi prompt's cancel cross is a size down; the masked dots spaced. */
 .om button.om-action.om-action-small label { font-size: 11px; }
+.om button.om-action.om-action-22 { min-width: 22px; min-height: 22px; }
+/* A cross dim until pointed at (the world clock's search). */
+.om button.om-action.om-dim-action label { color: @om_dim14; }
+.om button.om-action.om-dim-action:hover label { color: @fg; }
+/* Room in a field for the buttons inside it (one or two, 22px, 2 apart, 4 in). */
+.om entry.om-field.om-field-room1 { padding-right: 34px; }
+.om entry.om-field.om-field-room2 { padding-right: 58px; }
 .om entry.om-field.om-masked { letter-spacing: 3px; }
 .om button.om-action-big { min-width: 29px; min-height: 29px; }
 .om button.om-action-big label { font-size: 19px; }

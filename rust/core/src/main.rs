@@ -7,6 +7,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage:
   nameplate bar ITEM [--watch]      a bar item as Waybar JSON, once or kept current
   nameplate refresh ITEM...         update those bar items now (after toggling something)
+  nameplate indicator click|rclick N   toggle what indicator slot N shows
   nameplate volume raise|lower|mute|+N|-N
   nameplate mic mute
   nameplate brightness raise|lower|max|min|+N|-N
@@ -41,6 +42,10 @@ fn main() -> ExitCode {
             watch::refresh(names);
             Ok(())
         }
+        ["indicator", how @ ("click" | "rclick"), k] => match k.parse() {
+            Ok(k) => bar::indicator_click(k, *how == "rclick"),
+            Err(_) => Err(USAGE.to_string()),
+        },
         ["volume", action] => keys::volume(action),
         ["mic", action] => keys::mic(action),
         ["brightness", action] => keys::brightness(action),

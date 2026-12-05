@@ -12,6 +12,7 @@
 //! | media                        | `playerctl --follow`                             |
 //! | keyboard, monitor            | Hyprland's event socket                          |
 //! | awake, nightlight, recording, dnd | `nameplate refresh ITEM` from the script that toggles it |
+//! | ind1..ind5 (indicator slots) | any of those, and the mic's `pactl subscribe`     |
 //! | battery                      | `upower --monitor`, and a 15 s tick              |
 //! | bluetooth                    | a short tick (sysfs reads cost microseconds)     |
 //! | weather                      | a minute's tick; it fetches every 15 minutes     |
@@ -32,6 +33,7 @@ fn tick_seconds(name: &str) -> u64 {
         "network" | "bluetooth" => 5,
         "battery" => 15,
         "awake" | "nightlight" | "recording" | "dnd" => 30,
+        n if n.starts_with("ind") => 30,
         "sound" | "mic" | "media" | "weather" => 60,
         _ => 300,
     }
@@ -55,9 +57,12 @@ pub fn run(name: &str) -> ! {
         "sound" => spawn_line_follower("pactl", &["subscribe"], tx.clone(), |l| {
             l.contains(" on sink #") || l.contains(" on server") || l.contains(" on card")
         }),
-        "mic" => spawn_line_follower("pactl", &["subscribe"], tx.clone(), |l| {
-            l.contains(" on source #") || l.contains(" on server") || l.contains(" on card")
-        }),
+        // The indicator slots show the microphone among the rest.
+        n if n == "mic" || n.starts_with("ind") => {
+            spawn_line_follower("pactl", &["subscribe"], tx.clone(), |l| {
+                l.contains(" on source #") || l.contains(" on server") || l.contains(" on card")
+            })
+        }
         "media" => spawn_line_follower(
             "playerctl",
             &[
@@ -216,7 +221,13 @@ fn spawn_hypr_follower(wanted: &'static [&'static str], tx: Sender<()>) {
 pub fn refresh(names: &[&str]) {
     let rtmin = ffi::sigrtmin();
     let procs = sys::processes();
-    for name in names {
+    let mut all: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    // A toggle moves the indicator slots too.
+    if names.iter().any(|n| bar::INDICATORS.contains(n)) {
+        all.extend((1..=bar::SLOTS).map(|k| format!("ind{k}")));
+    }
+    for name in &all {
+        let name = name.as_str();
         let watcher = format!("nameplate bar {name} --watch");
         for p in procs.iter().filter(|p| p.cmdline.ends_with(&watcher)) {
             ffi::send_signal(p.pid, ffi::SIGUSR1);

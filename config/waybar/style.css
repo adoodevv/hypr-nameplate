@@ -79,17 +79,20 @@ tooltip {
 #custom-media { color: @accent; }
 #custom-media.paused { color: @fg_dim; }
 
-/* Indicators before the clock (21px slots). Like Omarchy's indicators widget:
-   the ones that are on sit packed against the date; the rest take no space
-   until the pointer is over the group, then open faded so you can click one
-   on. The group keeps a narrow hover strip so there is always something to
-   point at, even with everything off. */
-#indicators { min-width: 14px; }
-#custom-recording, #custom-dnd, #custom-awake, #custom-nightlight, #custom-mic { font-size: 13px; min-width: 21px; padding: 0; color: @fg; }
-#indicators .off { opacity: 0; min-width: 0; font-size: 0; }
-#indicators:hover .off { opacity: 0.45; min-width: 21px; font-size: 13px; }
+/* Indicators before the clock: five 21px slots (Omarchy 4.6's indicators
+   widget). The lit ones sit against the clock; the others, and blank slots,
+   keep their room but stay invisible until the pointer is over the slots,
+   then show faded to click one on. Nothing moves, and ind-balance, as wide
+   on the clock's far side, keeps the clock centred like Omarchy's. */
+#custom-ind1, #custom-ind2, #custom-ind3, #custom-ind4, #custom-ind5 {
+  font-size: 13px; min-width: 21px; padding: 0; color: @fg;
+  transition: opacity 140ms ease-out;
+}
+#indicators .off, #indicators .empty { opacity: 0; }
+#indicators:hover .off { opacity: 0.45; }
 #indicators .off:hover { opacity: 0.8; }
-#custom-recording.on, #custom-mic.on { color: @red; }
+#indicators .on.recording, #indicators .on.mic { color: @red; }
+#custom-ind-balance { min-width: 105px; padding: 0; }
 
 /* Tray: tucked behind the chevron; hovering it slides the app icons out */
 #custom-tray-chevron { color: @fg_dim; min-width: 21px; }
