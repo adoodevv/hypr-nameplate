@@ -10,8 +10,16 @@ display() { hyprctl dispatch "hl.dsp.dpms({ action = \"$1\" })" >/dev/null 2>&1;
 "$bin/nameplate-shell" panel close 2>/dev/null        # don't leave a panel open, holding the keyboard, behind the lock
 pkill -x fuzzel 2>/dev/null
 
+# The lock screen hides the pointer; after it, Hyprland could come back with the
+# old X11 black arrow. Load the pointer theme again once you've unlocked.
+cursor() {
+  local theme
+  theme=$(gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null | tr -d "'")
+  hyprctl setcursor "${theme:-Yaru}" "${XCURSOR_SIZE:-24}" >/dev/null 2>&1
+}
+
 if ! pidof hyprlock >/dev/null; then
-  ( hyprlock; display enable ) &       # display back on once you've unlocked
+  ( hyprlock; display enable; cursor ) &   # display and pointer back once you've unlocked
   # Unlike Omarchy, give the lock a second to cover the screen before the
   # screensaver goes, so the desktop doesn't show in between.
   sleep 1

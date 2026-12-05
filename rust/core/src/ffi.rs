@@ -142,12 +142,18 @@ pub fn local_time() -> Option<(u32, u32, u32)> {
 
 /// Now, in local time, through the C library's strftime ("%A %H:%M").
 pub fn format_now(format: &str) -> Option<String> {
+    // SAFETY: time() with a null pointer only returns the time.
+    format_at(unsafe { time(std::ptr::null_mut()) }, format)
+}
+
+/// A moment (epoch seconds), in local time, through strftime.
+pub fn format_at(epoch_seconds: i64, format: &str) -> Option<String> {
     let fmt = std::ffi::CString::new(format).ok()?;
     // SAFETY: tm is filled in by localtime_r before strftime reads it, and
     // strftime writes at most buf.len() bytes, returning how many it wrote.
     unsafe {
         tzset();
-        let t = time(std::ptr::null_mut());
+        let t = epoch_seconds;
         let mut tm: Tm = std::mem::zeroed();
         if localtime_r(&t, &mut tm).is_null() {
             return None;

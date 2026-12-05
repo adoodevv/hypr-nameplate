@@ -459,8 +459,7 @@ impl Sound {
         // Hero: the speaker, "Audio" over the mood, the switch.
         let hero = gtk::Overlay::new();
         let left = hbox(14);
-        let hero_icon = label("", &["om-display"]);
-        hero_icon.set_valign(gtk::Align::Center);
+        let hero_icon = super::hero_icon("");
         left.pack_start(&hero_icon, false, false, 0);
         let labels = vbox(2);
         labels.set_valign(gtk::Align::Center);
@@ -524,6 +523,10 @@ impl Sound {
         in_section.pack_start(&in_row, false, false, 0);
         let meter = gtk::DrawingArea::new();
         meter.set_size_request(-1, 5);
+        // Inset like the slider's track (half the 14px knob each side), so the
+        // meter starts and ends where the track does (Omarchy 4.6).
+        meter.set_margin_start(7);
+        meter.set_margin_end(7);
         let sources = vbox(6);
         in_section.pack_start(&sources, false, false, 0);
         col.pack_start(&in_section, false, false, 0);

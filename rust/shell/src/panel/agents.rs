@@ -49,13 +49,19 @@ pub struct Agents {
 impl Agents {
     pub fn new() -> Rc<Self> {
         let root = vbox(0);
+        // Omarchy 4.6's PanelHero, like the other panels: the robot in the 28px
+        // icon slot, the title 14px past it, the status line under it.
         let head = hbox(14);
         head.style_context().add_class("np-agents-head");
-        head.pack_start(&label(ROBOT, &["np-agents-mark"]), false, false, 0);
+        head.style_context().add_class("om");
+        head.pack_start(&super::hero_icon(ROBOT), false, false, 0);
         let titles = vbox(2);
         titles.set_valign(gtk::Align::Center);
-        titles.pack_start(&label("Agents", &["np-agents-title"]), false, false, 0);
-        let phrase = label("READING YOUR HISTORY", &["np-agents-phrase"]);
+        titles.pack_start(&label("Agents", &["om-title", "om-bold"]), false, false, 0);
+        let phrase = label(
+            "READING YOUR HISTORY",
+            &["om-caption", "om-bold", "om-dim14", "om-wide"],
+        );
         titles.pack_start(&phrase, false, false, 0);
         head.pack_start(&titles, true, true, 0);
         root.pack_start(&head, false, false, 0);

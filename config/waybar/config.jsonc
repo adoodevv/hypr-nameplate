@@ -84,6 +84,9 @@
       "6": "6", "7": "7", "8": "8", "9": "9", "10": "0"
     },
     "on-click": "activate",
+    // Waybar's tooltip is the workspace's name, which a workspace doesn't have
+    // until you've opened it: blank on 1-5 at first. The button shows the number.
+    "tooltip": false,
     "persistent-workspaces": {
       "*": 5
     }

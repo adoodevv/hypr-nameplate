@@ -1,9 +1,12 @@
-//! `nameplate battery-watch`: low-battery warnings (started at login).
+//! `nameplate battery-watch` (started at login, one per session): low-battery
+//! warnings, and the history behind the power panel's last 24 hours
+//! (battery_usage), like Omarchy 4.6's battery service.
 //!
 //! 15%: a normal notification. 5%: an urgent one that stays until dismissed.
-//! Plugging in resets both. Thresholds and the check interval can be set with
-//! NAMEPLATE_BATTERY_LOW, NAMEPLATE_BATTERY_CRITICAL and NAMEPLATE_BATTERY_INTERVAL.
+//! Plugging in resets both. The thresholds can be set with NAMEPLATE_BATTERY_LOW
+//! and NAMEPLATE_BATTERY_CRITICAL. It checks every 30 s, as Omarchy does.
 
+use crate::battery_usage::{self, Hours, Reading};
 use crate::{bar, ffi, sys};
 use std::time::Duration;
 
@@ -52,10 +55,38 @@ pub fn run() -> Result<(), String> {
     }; // a desktop
     let low = env_number("NAMEPLATE_BATTERY_LOW", 15);
     let critical = env_number("NAMEPLATE_BATTERY_CRITICAL", 5);
-    let interval = env_number("NAMEPLATE_BATTERY_INTERVAL", 60).max(5);
 
     let mut warned = Warned::None;
+    let usage_path = battery_usage::path();
+    let mut hours: Hours = battery_usage::load(&usage_path);
+    let mut held: Option<Reading> = None;
+    let mut saved_at = 0i64;
     loop {
+        // The history: saved when the hour, the power source or the screen
+        // changes, else every 5 minutes, so the disk is written a few times an hour.
+        if let Some(level) = battery_usage::level(&bat) {
+            let status = sys::read(bat.join("status")).unwrap_or_default();
+            let now = Reading {
+                at: now_seconds(),
+                plugged: status.trim() != "Discharging",
+                screen_on: battery_usage::screen_on(),
+                level,
+            };
+            hours = battery_usage::record(&hours, held.as_ref(), &now);
+            let changed = held.map_or(true, |h| {
+                h.at / 3600 != now.at / 3600
+                    || h.plugged != now.plugged
+                    || h.screen_on != now.screen_on
+            });
+            if changed || now.at - saved_at >= 300 {
+                let _ = std::fs::create_dir_all(sys::state_dir());
+                if sys::write_atomic(&usage_path, &battery_usage::to_json(&hours)).is_ok() {
+                    saved_at = now.at;
+                }
+            }
+            held = Some(now);
+        }
+
         let level = sys::read(bat.join("capacity"))
             .and_then(|s| s.parse().ok())
             .unwrap_or(100);
@@ -89,8 +120,14 @@ pub fn run() -> Result<(), String> {
             }
             _ => {}
         }
-        std::thread::sleep(Duration::from_secs(interval as u64));
+        std::thread::sleep(Duration::from_secs(30));
     }
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 #[cfg(test)]

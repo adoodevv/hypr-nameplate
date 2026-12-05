@@ -5,6 +5,7 @@
 //! pieces on the same Hyprland IPC, JSON and theme code.
 pub mod bar;
 pub mod battery;
+pub mod battery_usage;
 pub mod clock;
 pub mod elsewhen;
 pub mod ffi;

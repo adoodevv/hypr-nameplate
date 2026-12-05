@@ -3,14 +3,16 @@
 
     display                         each screen as JSON (for the panel)
     display set NAME KEY VALUE      change one screen now and remember it:
-                                    KEY is scale, mode (1920x1080@60) or position
+                                    KEY is scale, mode (1920x1080@60), position
+                                    or transform (0-3: normal, 90, 180, 270 degrees)
+    display layout NAME=XxY ...     place several screens at once (the panel's map)
     display restore                 put the remembered settings back (at login)
     display text [PX]               text size, 9-20 px like Omarchy (12 is normal):
                                     GTK apps' text scaling plus the terminal font
     display laptop                  built-in screen off / on, while another screen is
                                     plugged in (SUPER + CTRL + DELETE)
-    display mirror                  mirror the built-in screen onto the other one, or
-                                    stop mirroring (SUPER + CTRL + ALT + DELETE)
+    display mirror [on|off]         mirror the built-in screen onto the other one, or
+                                    stop mirroring (SUPER + CTRL + ALT + DELETE toggles)
     display scale-next              next scale for the focused screen (SUPER + /)
 
 Remembered settings live in ~/.config/nameplate/monitors.json.
@@ -81,8 +83,10 @@ def rule(m, changes):
     mode = changes.get("mode") or "%dx%d@%s" % (m["width"], m["height"], number(m["refreshRate"]))
     position = changes.get("position") or "%dx%d" % (m["x"], m["y"])
     scale = changes.get("scale") or number(m["scale"])
-    return 'hl.monitor({ output = "%s", mode = "%s", position = "%s", scale = %s })' % (
-        m["name"], mode, position, scale)
+    transform = str(changes.get("transform", m.get("transform", 0)))
+    extra = ", transform = %s" % transform if transform not in ("", "0") else ""
+    return 'hl.monitor({ output = "%s", mode = "%s", position = "%s", scale = %s%s })' % (
+        m["name"], mode, position, scale, extra)
 
 
 def apply(m, changes):
@@ -139,11 +143,15 @@ def toggle_laptop():
     notify("Built-in screen off", "SUPER + CTRL + DELETE turns it back on")
 
 
-def toggle_mirror():
+def toggle_mirror(want=None):
+    """want: True mirror, False extend, None flip (the shortcut)."""
     lap, ext = split_screens()
     if lap is None or ext is None:
         return notify("Nothing to mirror", "Plug in another screen first")
-    if any(m.get("mirrorOf") not in (None, "", "none") for m in screens()):
+    mirroring = any(m.get("mirrorOf") not in (None, "", "none") for m in screens())
+    if want is not None and want == mirroring:
+        return
+    if mirroring:
         run("hyprctl", "reload")             # back to the config's layout...
         main_args(["restore"])               # ...plus the scales and modes you picked
         return notify("Mirroring off")
@@ -181,6 +189,13 @@ def info():
             "internal": m["name"].startswith(INTERNAL),
             "disabled": bool(m.get("disabled")),
             "focused": bool(m.get("focused")),
+            "make": m.get("make") or "", "model": m.get("model") or "",
+            "physicalWidth": m.get("physicalWidth") or 0,
+            "physicalHeight": m.get("physicalHeight") or 0,
+            "refreshRate": m.get("refreshRate") or 0,
+            "transform": m.get("transform") or 0,
+            "mirrorOf": m.get("mirrorOf") or "none",
+            "availableModes": m.get("availableModes") or [],
             "width": m["width"], "height": m["height"],
             "size": "%dx%d" % (m["width"], m["height"]),
             "hz": number(m["refreshRate"]),
@@ -202,7 +217,7 @@ def main_args(args):
     elif cmd == "set" and len(args) == 4:
         name, key, value = args[1:]
         m = next((m for m in screens() if m["name"] == name), None)
-        if m is None or key not in ("scale", "mode", "position"):
+        if m is None or key not in ("scale", "mode", "position", "transform"):
             sys.exit("display: no screen %s, or unknown setting %s" % (name, key))
         data = saved()
         mine = data.setdefault(name, {})
@@ -222,6 +237,19 @@ def main_args(args):
             sys.exit("display: Hyprland didn't accept %s = %s" % (key, value))
         mine[key] = value
         save(data)
+    elif cmd == "layout" and len(args) > 1:
+        # NAME=XxY for each screen to place (logical pixels, as the map works).
+        all_ = {m["name"]: m for m in screens()}
+        data = saved()
+        for spec in args[1:]:
+            name, _, pos = spec.partition("=")
+            m = all_.get(name)
+            if m is None or not pos.replace("-", "").replace("x", "").isdigit():
+                sys.exit("display: can't place %s" % spec)
+            mine = data.setdefault(name, {})
+            if apply(m, {**mine, "position": pos}):
+                mine["position"] = pos
+        save(data)
     elif cmd == "restore":
         data = saved()
         for m in screens():
@@ -237,7 +265,8 @@ def main_args(args):
     elif cmd == "laptop":
         toggle_laptop()
     elif cmd == "mirror":
-        toggle_mirror()
+        want = {"on": True, "off": False}.get(args[1]) if len(args) > 1 else None
+        toggle_mirror(want)
     elif cmd == "scale-next":
         scale_next()
     elif cmd == "text":

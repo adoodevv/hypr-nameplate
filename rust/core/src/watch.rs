@@ -12,7 +12,8 @@
 //! | media                        | `playerctl --follow`                             |
 //! | keyboard, monitor            | Hyprland's event socket                          |
 //! | awake, nightlight, recording, dnd | `nameplate refresh ITEM` from the script that toggles it |
-//! | battery, bluetooth           | a short tick (sysfs reads cost microseconds)     |
+//! | battery                      | `upower --monitor`, and a 15 s tick              |
+//! | bluetooth                    | a short tick (sysfs reads cost microseconds)     |
 //! | weather                      | a minute's tick; it fetches every 15 minutes     |
 //!
 //! Every item also follows the panels' open-panel file (the accent line under an
@@ -68,6 +69,8 @@ pub fn run(name: &str) -> ! {
             tx.clone(),
             |_| true,
         ),
+        // Plugging in or out shows at once (UPower reports every change).
+        "battery" => spawn_line_follower("upower", &["--monitor"], tx.clone(), |_| true),
         "keyboard" => spawn_hypr_follower(&["activelayout"], tx.clone()),
         "monitor" => spawn_hypr_follower(&["monitoradded", "monitorremoved"], tx.clone()),
         _ => {}

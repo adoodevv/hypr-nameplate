@@ -12,11 +12,12 @@
 use super::{background, clear, hbox, label, run, vbox, Panel, Ran, OM_PADDING};
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use nameplate::battery_usage::{self, Chart};
 use nameplate::sys;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CHARGING_PHRASES: [&str; 9] = [
     "Pumping power",
@@ -101,6 +102,15 @@ pub struct Reading {
     pub time: String,
     pub cycles: String,
     pub threshold: String,
+    /// Full against design capacity, "94%" (Omarchy 4.6's health), or empty.
+    pub health: String,
+    /// A charge limit the battery supports: whether it's set, and where.
+    pub limit_state: Option<&'static str>,
+    pub limit_end: Option<u32>,
+    /// Set by the panel for 90 s after plugging in: until then the battery may
+    /// still report the rate from before, "charging at 0 W", which isn't a
+    /// charge limit holding it (Model.chargeThresholdActive's rateFresh).
+    pub rate_stale: bool,
 }
 
 impl Reading {
@@ -118,7 +128,11 @@ impl Reading {
             "discharging" => false,
             "pending-charge" => true,
             "fully-charged" if f < 0.99 => true,
-            "charging" if f < 0.99 => self.watts <= 0.2 || self.hours_to_full >= 8.0,
+            "charging" if f < 0.99 => {
+                !self.rate_stale
+                    && self.limit_state != Some("off")
+                    && (self.watts <= 0.2 || self.hours_to_full >= 8.0)
+            }
             _ => false,
         }
     }
@@ -151,6 +165,9 @@ impl Reading {
 
     /// The hero line under "Battery" (heroStatusText), before upper-casing.
     fn status(&self, phrase: usize) -> String {
+        if self.threshold_active() && !self.threshold.is_empty() {
+            return format!("Holding at {}", self.threshold);
+        }
         if self.fully_charged() {
             return "Fully charged".into();
         }
@@ -286,7 +303,37 @@ pub fn reading() -> Option<Reading> {
                 _ => None,
             },
         )?;
-    Some(read_info(&info, &supply_dir()))
+    let mut r = read_info(&info, &supply_dir());
+    if let Some(on_battery) = upower_on_battery() {
+        r.on_battery = on_battery;
+    }
+    Some(r)
+}
+
+/// UPower's own OnBattery, which Omarchy's panel reads: right for any charger,
+/// USB-C ones included (their supply says "USB", not "Mains").
+fn upower_on_battery() -> Option<bool> {
+    let out = match run(
+        "busctl",
+        &[
+            "--system",
+            "get-property",
+            "org.freedesktop.UPower",
+            "/org/freedesktop/UPower",
+            "org.freedesktop.UPower",
+            "OnBattery",
+        ],
+        None,
+        Duration::from_secs(3),
+    ) {
+        Ran::Ok(o) => String::from_utf8_lossy(&o).into_owned(),
+        _ => return None,
+    };
+    match out.trim() {
+        "b true" => Some(true),
+        "b false" => Some(false),
+        _ => None,
+    }
 }
 
 fn read_info(info: &str, supply: &Path) -> Reading {
@@ -321,14 +368,50 @@ fn read_info(info: &str, supply: &Path) -> Reading {
         let r = format!("{watts:.1}");
         format!("{}W", r.strip_suffix(".0").unwrap_or(&r))
     };
-    let threshold_of = |key: &str, file: &str| -> Option<u32> {
+    // The kernel's charge_control files are the truth: newer UPower prints its
+    // hardware database's defaults (75/80%) even with no limit set. UPower's
+    // own numbers only count without them (omarchy-battery-status, 4.6).
+    let upower_pct = |key: &str| -> Option<u32> {
         field(info, key)
             .and_then(|v| v.trim_end_matches('%').trim().parse::<f64>().ok())
             .map(|v| v as u32)
-            .or_else(|| sysfs_number(&bat.join(file)).map(|v| v as u32))
     };
-    let end = threshold_of("charge-end-threshold", "charge_control_end_threshold");
-    let start = threshold_of("charge-start-threshold", "charge_control_start_threshold");
+    let sys_end = sysfs_number(&bat.join("charge_control_end_threshold")).map(|v| v as u32);
+    let sys_start = sysfs_number(&bat.join("charge_control_start_threshold")).map(|v| v as u32);
+    let upower_enabled = field(info, "charge-threshold-enabled").map(str::to_lowercase);
+    let upower_supported = field(info, "charge-threshold-supported").map(str::to_lowercase);
+    let (end, start) = if let Some(e) = sys_end {
+        if e > 0 && e < 100 {
+            (Some(e), sys_start.filter(|s| *s > 0 && *s < e))
+        } else {
+            (None, None)
+        }
+    } else if upower_enabled.as_deref() != Some("no") {
+        match upower_pct("charge-end-threshold") {
+            Some(e) if e > 0 && e < 100 => (Some(e), upower_pct("charge-start-threshold")),
+            _ => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let limit_supported = upower_supported.as_deref() == Some("yes") || sys_end.is_some();
+    let limit_state = limit_supported.then(|| {
+        if upower_enabled.as_deref() == Some("yes") || end.is_some_and(|e| e < 100) {
+            "on"
+        } else {
+            "off"
+        }
+    });
+    // Full against design capacity, else UPower's capacity, clamped to 1-100%.
+    let health = {
+        let design = number(field(info, "energy-full-design"));
+        let pct = match (energy_full, design) {
+            (Some(f), Some(d)) if f > 0.0 && d > 0.0 => Some(f / d * 100.0),
+            _ => number(field(info, "capacity")).filter(|c| *c > 0.0),
+        };
+        pct.map(|p| format!("{}%", (p.min(100.0) + 0.5) as i64))
+            .unwrap_or_default()
+    };
     let limit = end.unwrap_or(100) as f64;
     let hours = match (energy, energy_full) {
         (Some(e), Some(full)) if watts > 0.2 => Some(if state == "charging" {
@@ -348,7 +431,9 @@ fn read_info(info: &str, supply: &Path) -> Reading {
         .flatten()
         .any(|e| {
             let p = e.path();
-            sys::read(p.join("type")).is_some_and(|t| t.trim() == "Mains")
+            // Without UPower to ask: a mains adapter or a USB-C charger that's online.
+            sys::read(p.join("type"))
+                .is_some_and(|t| matches!(t.trim(), "Mains" | "USB" | "USB_C" | "USB_PD"))
                 && sys::read(p.join("online")).is_some_and(|o| o.trim() == "1")
         });
     let cycles = sys::read(bat.join("cycle_count"))
@@ -377,6 +462,10 @@ fn read_info(info: &str, supply: &Path) -> Reading {
         time,
         cycles,
         threshold,
+        health,
+        limit_state,
+        limit_end: end,
+        rate_stale: false,
     }
 }
 
@@ -415,14 +504,22 @@ fn parse_profiles(text: &str) -> (Vec<String>, String) {
 }
 
 pub struct Power {
-    root: gtk::Box,
+    /// The panel, with the history's hover tooltip over it.
+    outer: gtk::Overlay,
     hero_icon: gtk::Label,
     status: gtk::Label,
     percent: gtk::Label,
     bar: gtk::DrawingArea,
     battery_parts: gtk::Box,
     stats: gtk::Box,
-    stat_values: Vec<(gtk::Label, gtk::Label)>,
+    stat_values: Vec<(gtk::Box, gtk::Label, gtk::Label)>,
+    chart: gtk::DrawingArea,
+    tip: gtk::Label,
+    screen_value: gtk::Label,
+    used_value: gtk::Label,
+    history: RefCell<Chart>,
+    hovered: Cell<Option<usize>>,
+    plugged_at: Cell<Option<Instant>>,
     buttons: gtk::Box,
     shown: RefCell<Option<Reading>>,
     shown_profiles: RefCell<Option<(Vec<String>, String)>>,
@@ -439,8 +536,7 @@ impl Power {
         // Hero: icon, "Battery" over the status line, the percentage.
         let battery_parts = vbox(14);
         let hero = hbox(0);
-        let hero_icon = label("", &["om-display"]);
-        hero_icon.set_valign(gtk::Align::Center);
+        let hero_icon = super::hero_icon("");
         hero.pack_start(&hero_icon, false, false, 0);
         let labels = vbox(2);
         labels.set_valign(gtk::Align::Center);
@@ -456,9 +552,10 @@ impl Power {
         hero.pack_end(&percent, false, false, 0);
         battery_parts.pack_start(&hero, false, false, 0);
 
-        // The charge bar: 8px, round, fg at 0.12 behind the fg fill.
+        // The charge bar: 8px, round, fg at 0.12 behind the fg fill, in a 12px
+        // row so a charge limit's tick can stand 2px over it (Omarchy 4.6).
         let bar = gtk::DrawingArea::new();
-        bar.set_size_request(-1, 8);
+        bar.set_size_request(-1, 12);
         battery_parts.pack_start(&bar, false, false, 0);
 
         // Two columns of label-value pairs, 20px apart.
@@ -476,11 +573,49 @@ impl Power {
                 row.pack_start(&name, false, false, 0);
                 row.pack_end(&value, false, false, 0);
                 col.pack_start(&row, false, false, 0);
-                stat_values.push((name, value));
+                stat_values.push((row, name, value));
             }
             stats.pack_start(&col, true, true, 0);
         }
         battery_parts.pack_start(&stats, false, false, 0);
+        battery_parts.pack_start(&separator(), false, false, 0);
+
+        // BATTERY HISTORY: a bar per hour for the last 24 over a strip for the
+        // part of it on external power, then screen-on time and battery used.
+        // The chart reaches 2px past its bars above and below for the hovered
+        // hour's mark, so its neighbours sit 2px closer to keep Omarchy's 10px.
+        let history = vbox(0);
+        let h_head = label("BATTERY HISTORY", &["om-caption", "om-bold", "om-dim14"]);
+        h_head.set_margin_top(1);
+        h_head.set_margin_bottom(1 + 8);
+        history.pack_start(&h_head, false, false, 0);
+        let chart = gtk::DrawingArea::new();
+        chart.set_size_request(-1, 2 + 36 + 3 + 3 + 2);
+        chart.add_events(
+            gdk::EventMask::POINTER_MOTION_MASK
+                | gdk::EventMask::ENTER_NOTIFY_MASK
+                | gdk::EventMask::LEAVE_NOTIFY_MASK,
+        );
+        history.pack_start(&chart, false, false, 0);
+        let pairs = gtk::Box::new(gtk::Orientation::Horizontal, 20);
+        pairs.set_homogeneous(true);
+        pairs.set_margin_top(7); // 10px less the chart's 2px, less GTK's taller line
+        let mut pair_values = Vec::new();
+        for name in ["Screen on (24h)", "Used (24h)"] {
+            let row = hbox(8);
+            row.pack_start(
+                &label(name, &["om-body-small", "om-faint"]),
+                false,
+                false,
+                0,
+            );
+            let value = label("", &["om-body-small"]);
+            row.pack_end(&value, false, false, 0);
+            pairs.pack_start(&row, true, true, 0);
+            pair_values.push(value);
+        }
+        history.pack_start(&pairs, false, false, 0);
+        battery_parts.pack_start(&history, false, false, 0);
         battery_parts.pack_start(&separator(), false, false, 0);
         root.pack_start(&battery_parts, false, false, 0);
 
@@ -495,8 +630,16 @@ impl Power {
         profile_section.pack_start(&buttons, false, false, 0);
         root.pack_start(&profile_section, false, false, 0);
 
+        let outer = gtk::Overlay::new();
+        outer.add(&root);
+        let tip = label("", &["om-tip"]);
+        tip.set_halign(gtk::Align::Start);
+        tip.set_valign(gtk::Align::Start);
+        tip.set_no_show_all(true);
+        outer.add_overlay(&tip);
+        outer.set_overlay_pass_through(&tip, true);
         let me = Rc::new(Power {
-            root,
+            outer,
             hero_icon,
             status,
             percent,
@@ -504,6 +647,13 @@ impl Power {
             battery_parts,
             stats,
             stat_values,
+            chart,
+            tip,
+            screen_value: pair_values[0].clone(),
+            used_value: pair_values[1].clone(),
+            history: RefCell::new(battery_usage::chart(&Default::default(), 0)),
+            hovered: Cell::new(None),
+            plugged_at: Cell::new(None),
             buttons,
             shown: RefCell::new(None),
             shown_profiles: RefCell::new(None),
@@ -518,10 +668,13 @@ impl Power {
             }
             glib::Propagation::Stop
         });
+        me.wire_chart();
         me.show_reading(reading());
+        me.show_history(load_history());
         me.show_profiles(profiles());
-        // Omarchy refreshes every 5s and rotates the phrase every 2.8s.
-        super::every(5000, &me, |me| me.refresh());
+        // Omarchy rotates the phrase every 2.8s.
+        // Every 2s (Omarchy's battery check), so plugging in shows at once.
+        super::every(2000, &me, |me| me.refresh());
         super::every(2800, &me, |me| {
             if me.shown.borrow().as_ref().is_some_and(Reading::rotating) {
                 me.phrase.set(me.phrase.get() + 1);
@@ -550,10 +703,11 @@ impl Power {
     fn refresh(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         background(
-            || (reading(), profiles()),
-            move |(r, p)| {
+            || (reading(), profiles(), load_history()),
+            move |(r, p, h)| {
                 if let Some(me) = weak.upgrade() {
                     me.show_reading(r);
+                    me.show_history(h);
                     me.show_profiles(p);
                 }
             },
@@ -562,33 +716,173 @@ impl Power {
 
     fn show_reading(&self, r: Option<Reading>) {
         // Keep the last good reading through a blank one (around plug/unplug).
-        let Some(r) = r.or_else(|| self.shown.borrow().clone()) else {
+        let Some(mut r) = r.or_else(|| self.shown.borrow().clone()) else {
             super::reveal(&self.battery_parts, false);
             return;
         };
         super::reveal(&self.battery_parts, true);
+        // Just plugged in: give the battery 90 s to report a rate measured on
+        // external power before reading 0 W as a charge limit holding it.
+        let was_on_battery = self.shown.borrow().as_ref().map(|s| s.on_battery);
+        if r.on_battery {
+            self.plugged_at.set(None);
+        } else if was_on_battery == Some(true) {
+            self.plugged_at.set(Some(Instant::now()));
+        }
+        r.rate_stale = self
+            .plugged_at
+            .get()
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(90));
         self.hero_icon.set_text(r.icon());
         self.percent.set_text(&format!("{}%", r.percent));
+        // Omarchy 4.6: size and health (when the battery reports it) on the left.
         let rows = [
             ("Battery size".to_string(), r.size.clone()),
-            (
-                "Charge cycles".to_string(),
-                if r.cycles.is_empty() {
-                    "—".into()
-                } else {
-                    r.cycles.clone()
-                },
-            ),
+            ("Battery health".to_string(), r.health.clone()),
         ];
         let [a, b] = r.flow_rows();
-        for ((name, value), (n, v)) in self.stat_values.iter().zip(rows.into_iter().chain([a, b])) {
+        for ((row, name, value), (n, v)) in
+            self.stat_values.iter().zip(rows.into_iter().chain([a, b]))
+        {
             name.set_text(&n);
             value.set_text(&v);
+            super::reveal(row, !(n == "Battery health" && v.is_empty()));
         }
         self.stats.set_visible(true);
         *self.shown.borrow_mut() = Some(r);
         self.show_status();
         self.bar.queue_draw();
+    }
+
+    fn wire_chart(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.chart.connect_draw(move |w, cr| {
+            if let Some(me) = weak.upgrade() {
+                me.draw_chart(w, cr);
+            }
+            glib::Propagation::Stop
+        });
+        // The hovered hour, on entering as well as moving (a pointer can land
+        // on the chart without moving over it).
+        let at = |w: &gtk::DrawingArea, x: f64| {
+            let slot = w.allocated_width() as f64 / 24.0;
+            ((x / slot).floor() as i64).clamp(0, 23) as usize
+        };
+        let weak = Rc::downgrade(self);
+        self.chart.connect_motion_notify_event(move |w, e| {
+            if let Some(me) = weak.upgrade() {
+                me.hover(Some(at(w, e.position().0)));
+            }
+            glib::Propagation::Proceed
+        });
+        let weak = Rc::downgrade(self);
+        self.chart.connect_enter_notify_event(move |w, e| {
+            if let Some(me) = weak.upgrade() {
+                me.hover(Some(at(w, e.position().0)));
+            }
+            glib::Propagation::Proceed
+        });
+        let weak = Rc::downgrade(self);
+        self.chart.connect_leave_notify_event(move |_, _| {
+            if let Some(me) = weak.upgrade() {
+                me.hover(None);
+            }
+            glib::Propagation::Proceed
+        });
+        // The tooltip follows the hovered hour, 6px over the chart, kept inside it.
+        let weak = Rc::downgrade(self);
+        self.outer.connect_get_child_position(move |outer, child| {
+            let me = weak.upgrade()?;
+            if child != me.tip.upcast_ref::<gtk::Widget>() {
+                return None;
+            }
+            let i = me.hovered.get()?;
+            let (cx, cy) = me.chart.translate_coordinates(outer, 0, 0)?;
+            let cw = me.chart.allocated_width();
+            let (_, nat) = me.tip.preferred_size();
+            let slot = cw as f64 / 24.0;
+            let x = (((i as f64 + 0.5) * slot) - nat.width as f64 / 2.0)
+                .round()
+                .clamp(0.0, (cw - nat.width).max(0) as f64) as i32;
+            Some(gdk::Rectangle::new(
+                cx + x,
+                cy + 2 - nat.height - 6,
+                nat.width,
+                nat.height,
+            ))
+        });
+    }
+
+    fn hover(&self, i: Option<usize>) {
+        if self.hovered.replace(i) == i {
+            return;
+        }
+        self.chart.queue_draw();
+        self.show_tip();
+    }
+
+    fn show_tip(&self) {
+        let text = self.hovered.get().and_then(|i| {
+            let history = self.history.borrow();
+            history.columns.get(i).map(tip_text)
+        });
+        match text {
+            Some(t) => {
+                self.tip.set_text(&t);
+                super::reveal(&self.tip, true);
+                self.tip.queue_resize();
+            }
+            None => super::reveal(&self.tip, false),
+        }
+    }
+
+    fn show_history(&self, chart: Chart) {
+        self.screen_value
+            .set_text(&battery_usage::duration(chart.screen));
+        self.used_value
+            .set_text(&format!("{}%", chart.used.round() as i64));
+        *self.history.borrow_mut() = chart;
+        self.chart.queue_draw();
+        if self.hovered.get().is_some() {
+            self.show_tip();
+        }
+    }
+
+    /// One column per hour, oldest first: the level as a bar (dimmed where it
+    /// is only the line between two readings) over a 3px strip filled for the
+    /// part of the hour on external power; the hovered hour gets a soft mark.
+    fn draw_chart(&self, w: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
+        let fg = super::fg_rgb();
+        let width = w.allocated_width() as f64;
+        let slot = width / 24.0;
+        let (top, level_h, gap, strip) = (2.0, 36.0, 3.0, 3.0);
+        let total = level_h + gap + strip;
+        let history = self.history.borrow();
+        for (i, c) in history.columns.iter().enumerate() {
+            let x = (i as f64 * slot).round();
+            let cw = ((i + 1) as f64 * slot).round() - x - 1.0;
+            if self.hovered.get() == Some(i) {
+                cr.set_source_rgba(fg.0, fg.1, fg.2, 0.14);
+                rounded(cr, x - 1.0, top - 2.0, cw + 2.0, total + 4.0, 2.0);
+                let _ = cr.fill();
+            }
+            if c.level >= 0.0 {
+                let h = (level_h * c.level / 100.0).round().max(1.0);
+                cr.set_source_rgba(fg.0, fg.1, fg.2, if c.measured { 0.9 } else { 0.3 });
+                rounded(cr, x, top + level_h - h, cw, h, 1.0);
+                let _ = cr.fill();
+            }
+            let sy = top + total - strip;
+            cr.set_source_rgba(fg.0, fg.1, fg.2, 0.12);
+            cr.rectangle(x, sy, cw, strip);
+            let _ = cr.fill();
+            let filled = (cw * c.plugged as f64 / 3600.0).round();
+            if filled > 0.0 {
+                cr.set_source_rgba(fg.0, fg.1, fg.2, 1.0);
+                cr.rectangle(x, sy, filled, strip);
+                let _ = cr.fill();
+            }
+        }
     }
 
     fn show_status(&self) {
@@ -600,20 +894,22 @@ impl Power {
 
     fn draw_bar(&self, w: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
         let fg = super::fg_rgb();
-        let (ww, hh) = (w.allocated_width() as f64, w.allocated_height() as f64);
+        let ww = w.allocated_width() as f64;
+        // An 8px track centred in the 12px row.
+        let (hh, top) = (8.0, ((w.allocated_height() as f64 - 8.0) / 2.0).round());
         let pill = |x: f64, width: f64| {
             let r = hh / 2.0;
             cr.new_sub_path();
             cr.arc(
                 x + width - r,
-                r,
+                top + r,
                 r,
                 -std::f64::consts::FRAC_PI_2,
                 std::f64::consts::FRAC_PI_2,
             );
             cr.arc(
                 x + r,
-                r,
+                top + r,
                 r,
                 std::f64::consts::FRAC_PI_2,
                 3.0 * std::f64::consts::FRAC_PI_2,
@@ -627,6 +923,19 @@ impl Power {
         cr.set_source_rgba(fg.0, fg.1, fg.2, self.pulse.get());
         pill(0.0, (ww * fraction).max(hh));
         let _ = cr.fill();
+        // The charge limit's stop, while one is set: 2px, 4px taller than the bar.
+        let limit = self.shown.borrow().as_ref().and_then(|r| {
+            (r.limit_state == Some("on"))
+                .then_some(r.limit_end)
+                .flatten()
+                .filter(|e| *e > 0 && *e < 100)
+        });
+        if let Some(end) = limit {
+            cr.set_source_rgba(fg.0, fg.1, fg.2, 0.65);
+            let x = (ww * end as f64 / 100.0).round() - 1.0;
+            cr.rectangle(x, top - 2.0, 2.0, hh + 4.0);
+            let _ = cr.fill();
+        }
     }
 
     fn show_profiles(self: &Rc<Self>, p: Option<(Vec<String>, String)>) {
@@ -733,6 +1042,47 @@ impl Power {
     }
 }
 
+/// The history as recorded by `nameplate battery-watch`, for the last 24 hours.
+fn load_history() -> Chart {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    battery_usage::chart(&battery_usage::load(&battery_usage::path()), now)
+}
+
+/// "14:00 – 15:00 used 3.5%" (power.usageHour*): a single-digit change keeps
+/// a decimal unless it is zero.
+fn tip_text(c: &battery_usage::Column) -> String {
+    let at = |t: i64| nameplate::ffi::format_at(t, "%H:%M").unwrap_or_default();
+    let (from, to) = (at(c.start), at(c.start + 3600));
+    let change = if c.change.abs() < 9.95 {
+        (c.change * 10.0).round() / 10.0
+    } else {
+        c.change.round()
+    };
+    if c.level < 0.0 || change == 0.0 {
+        return format!("{from} – {to}");
+    }
+    let amount = if change.fract() == 0.0 {
+        format!("{}%", change.abs() as i64)
+    } else {
+        format!("{:.1}%", change.abs())
+    };
+    let verb = if change > 0.0 { "gained" } else { "used" };
+    format!("{from} – {to} {verb} {amount}")
+}
+
+fn rounded(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let r = r.min(w / 2.0).min(h / 2.0);
+    use std::f64::consts::{FRAC_PI_2, PI};
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -FRAC_PI_2, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, FRAC_PI_2);
+    cr.arc(x + r, y + h - r, r, FRAC_PI_2, PI);
+    cr.arc(x + r, y + r, r, PI, 3.0 * FRAC_PI_2);
+    cr.close_path();
+}
+
 fn separator() -> gtk::Box {
     let s = vbox(0);
     s.style_context().add_class("om-hairline");
@@ -750,7 +1100,7 @@ fn pointer(w: &impl IsA<gtk::Widget>) {
 
 impl Panel for Power {
     fn root(&self) -> gtk::Widget {
-        self.root.clone().upcast()
+        self.outer.clone().upcast()
     }
     fn width(&self) -> i32 {
         380
@@ -855,7 +1205,7 @@ mod tests {
             ..Reading::default()
         };
         assert!(r.threshold_active());
-        assert_eq!(r.status(0), "Threshold");
+        assert_eq!(r.status(0), "Holding at 75-80%"); // Omarchy 4.6's heroStatusText
         assert_eq!(
             r.flow_rows(),
             [

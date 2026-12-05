@@ -115,11 +115,11 @@ created() {   # note a file this project created (rather than replaced), for uni
 
 render() {   # render <template> <destination>: fill in the placeholders, then put
   local tmp; tmp="$(mktemp)"
-  NP_HOME="$HOME" NP_NAME="$NAME" NP_ICONS="$ICON_THEME" python3 - "$1" > "$tmp" <<'PY'
+  NP_HOME="$HOME" NP_NAME="$NAME" NP_ICONS="$ICON_THEME" NP_CURSOR="${CURSOR_THEME:-Yaru}" python3 - "$1" > "$tmp" <<'PY'
 import os, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 for token, key in (("@HOME@", "NP_HOME"), ("@NAME@", "NP_NAME"),
-                   ("@ICON_THEME@", "NP_ICONS")):
+                   ("@ICON_THEME@", "NP_ICONS"), ("@CURSOR_THEME@", "NP_CURSOR")):
     text = text.replace(token, os.environ[key])
 sys.stdout.write(text)
 PY
@@ -253,6 +253,10 @@ make_brand
 
 ICON_THEME="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")"
 [[ -n $ICON_THEME ]] || ICON_THEME="Yaru"
+# The pointer GNOME uses. Hyprland needs it named, or it can fall back to the old
+# X11 black arrow (after the lock screen, say).
+CURSOR_THEME="$(gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null | tr -d "'")"
+[[ -n $CURSOR_THEME ]] || CURSOR_THEME="Yaru"
 
 step "Copying configs"
 put "$SRC/config/alacritty/alacritty.toml"   "$CFG/alacritty/alacritty.toml"
@@ -311,7 +315,7 @@ rm -rf "$BRAND"
 [[ -x $APP/bin/nameplate-shell ]] && "$APP/bin/nameplate-shell" wallpaper lock 2>/dev/null || true   # lock screen background
 
 if (( ! TERMINAL_ONLY )); then
-  put    "$SRC/config/hypr/hyprland.lua"    "$CFG/hypr/hyprland.lua"
+  render "$SRC/config/hypr/hyprland.lua"    "$CFG/hypr/hyprland.lua"
   render "$SRC/config/hypr/hyprlock.conf"   "$CFG/hypr/hyprlock.conf"
   [[ -f $APP/lock-blur.conf ]] ||           # yours to change (Menu -> Appearance), so not tracked
     printf '# Lock screen blur, set from Menu -> Appearance (bin/toggle lock-blur)\n$np_blur = 3\n' > "$APP/lock-blur.conf"

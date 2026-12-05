@@ -697,6 +697,20 @@ pub fn vbox(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
 }
 
+/// A panel hero's icon (Omarchy 4.6's Style.heroIconSlot): at least 28px wide
+/// (24px display x 7/6) and left-aligned in it, with the title 14px past the
+/// slot, so the title starts at the same place in every panel and a wide glyph
+/// (the loud speaker) never runs into it.
+pub const HERO_ICON_SLOT: i32 = 28;
+
+pub fn hero_icon(text: &str) -> gtk::Label {
+    let l = label(text, &["om-display"]);
+    l.set_valign(gtk::Align::Center);
+    l.set_xalign(0.0);
+    l.set_size_request(HERO_ICON_SLOT, -1);
+    l
+}
+
 /// Make a label as wide as its glyph draws. Nerd Font icons ink past their
 /// advance, which Pango lays out by; Qt's text items in Omarchy's shell take
 /// the drawn width, so the gap after an icon matches only when sized to ink.
@@ -787,6 +801,25 @@ pub fn fg_rgb() -> (f64, f64, f64) {
             .map(|(_, v)| v.clone())
             .unwrap_or_default(),
     )
+}
+
+/// The theme's accent as 0..1 RGB.
+pub fn accent_rgb() -> (f64, f64, f64) {
+    sys::rgb(
+        &theme_colors()
+            .iter()
+            .find(|(n, _)| n == "accent")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default(),
+    )
+}
+
+/// The panels' font family (Menu -> Appearance), for text drawn with cairo.
+pub fn font_family() -> String {
+    sys::read(sys::app_dir().join("font"))
+        .map(|f| f.trim().replace('"', ""))
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| "JetBrainsMono Nerd Font".into())
 }
 
 /// The theme's background as 0..1 RGB.

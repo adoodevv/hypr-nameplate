@@ -48,8 +48,43 @@ const QR: &str = "\u{f0432}";
 const PORTAL: &str = "\u{f03cc}";
 
 /// Omarchy's strength icon: none to full in fifths.
+/// Omarchy 4.6's cut-offs: NetworkManager rates a scanned network and the
+/// connected one with two formulas that only meet at -70 dBm; these keep the
+/// bands where they disagree to about 4 dB.
 fn wifi_icon(signal: i64) -> &'static str {
-    WIFI[((signal as f64 / 20.0).ceil() as i64 - 1).clamp(0, 4) as usize]
+    WIFI[match signal {
+        60.. => 4,
+        50..=59 => 3,
+        40..=49 => 2,
+        15..=39 => 1,
+        _ => 0,
+    }]
+}
+
+/// Connected first, then known, then by signal. While a passphrase is being
+/// typed, `held` (the list on screen) keeps its rows' places and last signal
+/// readings, so a scan doesn't reshuffle the list under the prompt; new
+/// networks slot in after them (Model.sortWifiRows).
+fn sort_nets(nets: &mut [Net], held: Option<&[Net]>) {
+    let place = |ssid: &str| held.and_then(|h| h.iter().position(|n| n.ssid == ssid));
+    if let Some(h) = held {
+        for n in nets.iter_mut() {
+            if let Some(old) = h.iter().find(|o| o.ssid == n.ssid) {
+                n.signal = old.signal;
+            }
+        }
+    }
+    nets.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then(b.known.cmp(&a.known))
+            .then_with(|| match (place(&a.ssid), place(&b.ssid)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => b.signal.cmp(&a.signal),
+            })
+    });
 }
 
 /// How a saved profile went.
@@ -770,6 +805,22 @@ pub struct Network {
     action: RefCell<Option<(String, &'static str)>>,
     failure: RefCell<Option<(String, String)>>,
     password_for: RefCell<String>,
+    /// What's typed in the prompt, kept across rebuilds of the list.
+    pw_text: RefCell<String>,
+    id_text: RefCell<String>,
+    /// The identity field (not the passphrase) had the focus.
+    id_focused: Cell<bool>,
+    /// The eye: the passphrase shown in plain text.
+    pw_revealed: Cell<bool>,
+    /// The network whose prompt has slid open (it slides once, not per rebuild).
+    prompt_open: RefCell<String>,
+    /// Connecting to one network while on another: the header names where
+    /// it's going and the sections hold their place through the gap.
+    switching: Cell<bool>,
+    held_qr: Cell<bool>,
+    /// NetworkManager says Limited for every fresh link until its first probe
+    /// answers; it's an outage only once it has held 3 s.
+    limited_since: Cell<Option<Instant>>,
     phrase: Cell<usize>,
     cursor: Cell<Cursor>,
     switch_hot: Cell<bool>,
@@ -785,9 +836,12 @@ fn separator() -> gtk::Box {
     s
 }
 
+/// Omarchy's PanelSectionHeader: 2px of padding over the text, which GTK
+/// already sets a pixel lower in its line, so 1 over and 1 under.
 fn section_header(text: &str) -> gtk::Label {
     let l = label(text, &["om-caption", "om-bold", "om-dim14"]);
-    l.set_margin_top(2);
+    l.set_margin_top(1);
+    l.set_margin_bottom(1);
     l
 }
 
@@ -868,10 +922,12 @@ impl Network {
         // The header: icon, name over a line, then the QR code and the switch.
         let head = gtk::Overlay::new();
         let left = hbox(14);
-        let hero_icon = label(OFFLINE, &["om-display"]);
-        hero_icon.set_valign(gtk::Align::Center);
+        let hero_icon = super::hero_icon(OFFLINE);
+        // Qt centres the glyph and the switch a little lower in the header.
+        hero_icon.set_margin_top(2);
         left.pack_start(&hero_icon, false, false, 0);
-        let labels = vbox(2);
+        // Qt sets the status line a pixel higher in the same height.
+        let labels = vbox(1);
         labels.set_valign(gtk::Align::Center);
         let title = label("", &["om-title", "om-bold"]);
         title.set_ellipsize(pango::EllipsizeMode::End);
@@ -884,6 +940,7 @@ impl Network {
         let actions = hbox(8);
         actions.set_halign(gtk::Align::End);
         actions.set_valign(gtk::Align::Center);
+        actions.set_margin_top(4);
         let qr_button = gtk::Button::with_label(QR);
         qr_button.style_context().add_class("om-action");
         qr_button.style_context().add_class("om-action-big");
@@ -925,6 +982,7 @@ impl Network {
         let stats = gtk::Grid::new();
         stats.set_column_spacing(20);
         stats.set_row_spacing(4);
+        stats.set_margin_bottom(1);
         let mut values = Vec::new();
         let names = [
             "Ping",
@@ -938,8 +996,9 @@ impl Network {
         ];
         for (n, name) in names.iter().enumerate() {
             let (row, col) = ((n / 2) as i32, ((n % 2) * 2) as i32);
-            stats.attach(&label(name, &["om-body-small", "om-faint"]), col, row, 1, 1);
-            let v = label("--", &["om-body-small"]);
+            // GTK's lines are a pixel taller than Qt's: rows 19px apart.
+            stats.attach(&label(name, &["om-body-small", "om-faint", "om-gtk-trim"]), col, row, 1, 1);
+            let v = label("--", &["om-body-small", "om-gtk-trim"]);
             v.set_xalign(1.0);
             v.set_hexpand(true);
             if n < 6 {
@@ -966,10 +1025,16 @@ impl Network {
         main.pack_start(&stats, false, false, 0);
 
         // The Wi-Fi band.
-        let band_section = vbox(10);
+        // Its rule is the column's (12px around it), the section inside 10.
+        let band_section = vbox(12);
         band_section.pack_start(&separator(), false, false, 0);
+        let band_inner = vbox(10);
+        band_section.pack_start(&band_inner, false, false, 0);
         let band_head = gtk::Overlay::new();
+        // As tall as the switch, which an overlay doesn't count.
+        band_head.set_size_request(-1, 18);
         let band_title = section_header("WI-FI BAND");
+        band_title.set_valign(gtk::Align::Center);
         band_head.add(&band_title);
         let auto_row = hbox(6);
         auto_row.set_halign(gtk::Align::End);
@@ -977,14 +1042,16 @@ impl Network {
         auto_row.pack_start(&section_header("AUTOMATIC"), false, false, 0);
         let band_switch = gtk::DrawingArea::new();
         band_switch.set_size_request(29, 18);
+        // Omarchy drops it by half the header's top padding.
+        band_switch.set_margin_top(2);
         band_switch.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
         pointer(&band_switch);
         auto_row.pack_start(&band_switch, false, false, 0);
         band_head.add_overlay(&auto_row);
-        band_section.pack_start(&band_head, false, false, 0);
+        band_inner.pack_start(&band_head, false, false, 0);
         let band_pills = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         band_pills.set_homogeneous(true);
-        band_section.pack_start(&band_pills, false, false, 0);
+        band_inner.pack_start(&band_pills, false, false, 0);
         band_section.set_no_show_all(true);
         main.pack_start(&band_section, false, false, 0);
 
@@ -1003,6 +1070,7 @@ impl Network {
         ] {
             let b = gtk::Button::with_label(p);
             b.style_context().add_class("om-pill");
+            b.style_context().add_class("om-dns");
             b.set_tooltip_text(Some(tip));
             pills.pack_start(&b, true, true, 0);
             dns_pills.push(b);
@@ -1027,7 +1095,7 @@ impl Network {
         let scroller = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
-        scroller.set_max_content_height(240);
+        scroller.set_max_content_height(252);
         let list = vbox(4);
         scroller.add(&list);
         scroller.set_no_show_all(true);
@@ -1074,6 +1142,14 @@ impl Network {
             action: RefCell::new(None),
             failure: RefCell::new(None),
             password_for: RefCell::new(String::new()),
+            pw_text: RefCell::new(String::new()),
+            id_text: RefCell::new(String::new()),
+            id_focused: Cell::new(false),
+            pw_revealed: Cell::new(false),
+            prompt_open: RefCell::new(String::new()),
+            switching: Cell::new(false),
+            held_qr: Cell::new(false),
+            limited_since: Cell::new(None),
             phrase: Cell::new(0),
             cursor: Cell::new(Cursor::None),
             switch_hot: Cell::new(false),
@@ -1278,12 +1354,11 @@ impl Network {
                 for n in &mut nets {
                     n.known = known.contains(&n.ssid);
                 }
-                nets.sort_by(|a, b| {
-                    b.connected
-                        .cmp(&a.connected)
-                        .then(b.known.cmp(&a.known))
-                        .then(b.signal.cmp(&a.signal))
-                });
+                {
+                    let prompt = !me.password_for.borrow().is_empty();
+                    let held = me.nets.borrow().clone();
+                    sort_nets(&mut nets, prompt.then_some(held.as_slice()));
+                }
                 if rescan == "yes" {
                     reveal(&me.scanning, false);
                 }
@@ -1302,6 +1377,19 @@ impl Network {
                     me.action.borrow_mut().take();
                 }
                 if *me.nets.borrow() != nets || done {
+                    // The cursor stays on its network when the list re-sorts.
+                    if let Cursor::Row(i, f) = me.cursor.get() {
+                        let ssid = me.nets.borrow().get(i).map(|n| n.ssid.clone());
+                        if let Some(j) = ssid.and_then(|s| nets.iter().position(|n| n.ssid == s)) {
+                            me.cursor.set(Cursor::Row(j, f));
+                        } else if i >= nets.len() {
+                            me.cursor.set(if nets.is_empty() {
+                                Cursor::None
+                            } else {
+                                Cursor::Row(nets.len() - 1, false)
+                            });
+                        }
+                    }
                     *me.nets.borrow_mut() = nets;
                     me.show_networks();
                 }
@@ -1332,12 +1420,32 @@ impl Network {
             },
             move |(band, dns, conn)| {
                 let Some(me) = weak.upgrade() else { return };
-                if !me.band_busy.get() {
+                // Mid-switch there's no station to ask: keep what's shown.
+                let empty = band.as_ref().map_or(true, |b| b.1.is_empty());
+                if !me.band_busy.get() && !(me.is_switching() && empty) {
                     *me.band.borrow_mut() = band.unwrap_or_else(|| ("auto".into(), Vec::new()));
                 }
                 if me.dns_busy.borrow().is_empty() {
                     *me.dns.borrow_mut() = dns;
                 }
+                let conn = if conn == "limited" {
+                    let since = me.limited_since.get().unwrap_or_else(Instant::now);
+                    me.limited_since.set(Some(since));
+                    if since.elapsed() < Duration::from_secs(3) {
+                        let weak = Rc::downgrade(&me);
+                        glib::timeout_add_local_once(Duration::from_millis(3100), move || {
+                            if let Some(me) = weak.upgrade() {
+                                me.poll_slow();
+                            }
+                        });
+                        "unknown".to_string()
+                    } else {
+                        conn
+                    }
+                } else {
+                    me.limited_since.set(None);
+                    conn
+                };
                 *me.connectivity.borrow_mut() = conn;
                 me.show_header();
                 me.show_band();
@@ -1357,6 +1465,16 @@ impl Network {
         } else {
             "ethernet"
         }
+    }
+
+    /// A connect from another network still in flight.
+    fn is_switching(&self) -> bool {
+        self.switching.get()
+            && self
+                .action
+                .borrow()
+                .as_ref()
+                .is_some_and(|a| a.1 == "connect")
     }
 
     fn restricted(&self) -> bool {
@@ -1414,9 +1532,21 @@ impl Network {
             }
             _ => "Disconnected".into(),
         };
+        let switching = self.is_switching();
+        let title = if switching {
+            self.action
+                .borrow()
+                .as_ref()
+                .map(|a| if a.0.is_empty() { "Hidden network".to_string() } else { a.0.clone() })
+                .unwrap_or(title)
+        } else {
+            title
+        };
         self.title.set_text(&title);
         let portal = self.connectivity.borrow().as_str() == "portal";
-        let meta = if portal {
+        let meta = if switching {
+            "CONNECTING".into()
+        } else if portal {
             String::new()
         } else if restricted {
             "LIMITED INTERNET ACCESS".into()
@@ -1441,13 +1571,17 @@ impl Network {
                 .borrow()
                 .iter()
                 .any(|n| n.connected && !n.enterprise);
-        self.qr_button.set_visible(share);
+        // Through a switch the button keeps its place, greyed, so the name
+        // beside it doesn't reflow twice.
+        self.qr_button
+            .set_visible(share || (switching && self.held_qr.get()));
+        self.qr_button.set_sensitive(share);
         self.switch.set_visible(!self.dev.is_empty());
     }
 
     fn show_stats(&self) {
         let i = self.info.borrow().clone();
-        reveal(&self.stats, !i.iface.is_empty());
+        reveal(&self.stats, !i.iface.is_empty() || self.is_switching());
         let pings = self.pings.borrow();
         let have = !pings.is_empty();
         let ok: Vec<f64> = pings.iter().rev().filter_map(|p| *p).take(5).collect();
@@ -1498,7 +1632,8 @@ impl Network {
     fn show_band(self: &Rc<Self>) {
         let (pinned, available) = self.band.borrow().clone();
         let current = band_of(self.info.borrow().freq).to_string();
-        let can = self.kind() == "wifi" && (available.len() > 1 || pinned != "auto");
+        let can = (self.kind() == "wifi" || self.is_switching())
+            && (available.len() > 1 || pinned != "auto");
         reveal(&self.band_section, can);
         if !can {
             return;
@@ -1572,18 +1707,27 @@ impl Network {
                     ""
                 };
                 if !title.is_empty() {
-                    self.list
-                        .pack_start(&section_header(title), false, false, 0);
+                    let h = section_header(title);
+                    // A header after rows gets 8px of air above it, or it reads
+                    // as a caption for the row it sits under (Omarchy 4.6).
+                    // (Its text sits a pixel lower than GTK puts it after a
+                    // trimmed row: 9 over, nothing under, same height.)
+                    if k > 0 {
+                        h.set_margin_top(h.margin_top() + 9);
+                        h.set_margin_bottom(0);
+                    }
+                    self.list.pack_start(&h, false, false, 0);
                 }
                 self.list.pack_start(&self.row(n, k), false, false, 0);
             }
         }
         reveal(&self.scroller, show && !self.nets.borrow().is_empty());
+        self.list.set_margin_bottom(1);
         self.list.show_all();
-        // As tall as the list, up to 240px, then it scrolls (a scrolled
+        // As tall as the list, up to 252px, then it scrolls (a scrolled
         // window alone asks for almost nothing, and the panel would not grow).
         let (_, natural) = self.list.preferred_height();
-        self.scroller.set_min_content_height(natural.min(240));
+        self.scroller.set_min_content_height(natural.min(252));
         self.show_header();
         self.paint_cursor();
     }
@@ -1597,7 +1741,10 @@ impl Network {
                 | gdk::EventMask::ENTER_NOTIFY_MASK
                 | gdk::EventMask::LEAVE_NOTIFY_MASK,
         );
-        pointer(&ev);
+        // The row with its prompt open is no button (an arrow, no click).
+        if *self.password_for.borrow() != n.ssid {
+            pointer(&ev);
+        }
         let body = hbox(10);
         body.style_context().add_class("om-device");
         if n.connected {
@@ -1648,17 +1795,21 @@ impl Network {
             } else {
                 wifi_icon(n.signal)
             },
-            &["om-title", tone],
+            &["om-title", "om-gtk-trim", tone],
         );
         icon.set_valign(gtk::Align::Center);
         body.pack_start(&icon, false, false, 0);
         let info = vbox(1);
         info.set_valign(gtk::Align::Center);
-        let name = label(&n.ssid, &["om-body"]);
+        // Alone on its line the name sits a pixel lower in the same height.
+        let name = label(
+            &n.ssid,
+            &["om-body", if status.is_empty() { "om-gtk-drop" } else { "om-gtk-trim" }],
+        );
         name.set_ellipsize(pango::EllipsizeMode::End);
         info.pack_start(&name, false, false, 0);
         if !status.is_empty() {
-            info.pack_start(&label(&status, &["om-caption", tone]), false, false, 0);
+            info.pack_start(&label(&status, &["om-caption", "om-gtk-trim", tone]), false, false, 0);
         }
         body.pack_start(&info, true, true, 0);
         // The lock, or for a known network not in use the forget mark.
@@ -1669,6 +1820,7 @@ impl Network {
             LOCK
         });
         right.style_context().add_class("om-lock");
+        right.style_context().add_class("om-net-lock");
         if forgettable && !n.secure {
             right.style_context().add_class("om-forget-mark");
         }
@@ -1734,62 +1886,253 @@ impl Network {
         });
         outer.pack_start(&ev, false, false, 0);
 
-        // The password line under a network that needs one.
+        // The password line under a network that needs one: it slides open
+        // the first time, and what's typed survives the list being rebuilt.
         if password_open {
-            let prompt = hbox(6);
-            prompt.set_margin_start(10);
-            prompt.set_margin_end(10);
-            prompt.set_margin_bottom(4);
-            let fields = vbox(4);
-            let id_field = gtk::Entry::new();
-            id_field.style_context().add_class("om-field");
-            id_field.set_placeholder_text(Some("Identity (user@domain)"));
-            if n.enterprise {
-                fields.pack_start(&id_field, false, false, 0);
-            }
-            let pw = gtk::Entry::new();
-            pw.style_context().add_class("om-field");
-            pw.set_visibility(false);
-            pw.set_placeholder_text(Some("Passphrase"));
-            fields.pack_start(&pw, false, false, 0);
-            prompt.pack_start(&fields, true, true, 0);
-            let go = gtk::Button::with_label(CHECK);
-            go.style_context().add_class("om-action");
-            go.set_tooltip_text(Some("Connect"));
-            go.set_valign(gtk::Align::End);
-            prompt.pack_end(&go, false, false, 0);
-            let submit = {
-                let weak = Rc::downgrade(self);
-                let (pw, id_field, ssid) = (pw.clone(), id_field.clone(), n.ssid.clone());
-                move || {
-                    let Some(me) = weak.upgrade() else { return };
-                    let pass = pw.text().to_string();
-                    if pass.is_empty() {
-                        return;
-                    }
-                    let _ = id_field.text(); // WPA Enterprise goes through NetworkManager's own agent
-                    me.connect_with(&ssid, Some(pass));
-                }
-            };
-            let s2 = submit.clone();
-            pw.connect_activate(move |_| s2());
-            go.connect_clicked(move |_| submit());
+            outer.pack_start(&self.prompt(n), false, false, 0);
+        }
+        outer
+    }
+
+    fn prompt(self: &Rc<Self>, n: &Net) -> gtk::Revealer {
+        let prompt = hbox(6);
+        prompt.set_margin_start(10);
+        prompt.set_margin_end(10);
+        prompt.set_margin_bottom(4);
+        let fields = vbox(4);
+        let id_field = gtk::Entry::new();
+        id_field.style_context().add_class("om-field");
+        id_field.set_placeholder_text(Some("Identity (user@domain)"));
+        id_field.set_text(&self.id_text.borrow());
+        if n.enterprise {
+            fields.pack_start(&id_field, false, false, 0);
+        }
+        let pw = gtk::Entry::new();
+        pw.style_context().add_class("om-field");
+        pw.set_invisible_char(Some('\u{25cf}'));
+        pw.set_placeholder_text(Some("Passphrase"));
+        pw.set_text(&self.pw_text.borrow());
+        fields.pack_start(&pw, false, false, 0);
+        prompt.pack_start(&fields, true, true, 0);
+
+        // The masked dots are wider than a monospace cell and run together,
+        // so they're spaced while there are any (Omarchy's TextField).
+        let mask = {
             let weak = Rc::downgrade(self);
-            pw.connect_key_press_event(move |_, ev| {
+            let pw = pw.clone();
+            move || {
+                let Some(me) = weak.upgrade() else { return };
+                let shown = me.pw_revealed.get();
+                pw.set_visibility(shown);
+                let ctx = pw.style_context();
+                if !shown && pw.text_length() > 0 {
+                    ctx.add_class("om-masked")
+                } else {
+                    ctx.remove_class("om-masked")
+                }
+            }
+        };
+        mask();
+
+        // Eye, connect, cancel: not focus targets, so typing carries on.
+        let actions = hbox(2);
+        actions.set_valign(gtk::Align::Center);
+        let button = |text: &str, tip: &str, small: bool| {
+            let b = gtk::Button::with_label(text);
+            b.style_context().add_class("om-action");
+            if small {
+                b.style_context().add_class("om-action-small");
+            }
+            b.set_tooltip_text(Some(tip));
+            b.set_can_focus(false);
+            pointer(&b);
+            b
+        };
+        let shown = self.pw_revealed.get();
+        let eye = button(
+            if shown { "\u{f0209}" } else { "\u{f0208}" },
+            if shown { "Hide password" } else { "Show password" },
+            false,
+        );
+        let go = button(CHECK, "Connect", false);
+        let cancel = button("\u{2715}", "Cancel", true);
+        for b in [&eye, &go, &cancel] {
+            actions.pack_start(b, false, false, 0);
+        }
+        prompt.pack_end(&actions, false, false, 0);
+
+        let ready = {
+            let (pw, id_field, go) = (pw.clone(), id_field.clone(), go.clone());
+            let enterprise = n.enterprise;
+            move || {
+                go.set_sensitive(
+                    pw.text_length() > 0 && (!enterprise || id_field.text_length() > 0),
+                );
+            }
+        };
+        ready();
+        {
+            let weak = Rc::downgrade(self);
+            let (mask2, ready2) = (mask.clone(), ready.clone());
+            pw.connect_changed(move |e| {
+                if let Some(me) = weak.upgrade() {
+                    *me.pw_text.borrow_mut() = e.text().to_string();
+                }
+                mask2();
+                ready2();
+            });
+            let weak = Rc::downgrade(self);
+            let ready = ready.clone();
+            id_field.connect_changed(move |e| {
+                if let Some(me) = weak.upgrade() {
+                    *me.id_text.borrow_mut() = e.text().to_string();
+                }
+                ready();
+            });
+            let weak = Rc::downgrade(self);
+            id_field.connect_focus_in_event(move |_, _| {
+                if let Some(me) = weak.upgrade() {
+                    me.id_focused.set(true);
+                }
+                glib::Propagation::Proceed
+            });
+            let weak = Rc::downgrade(self);
+            pw.connect_focus_in_event(move |_, _| {
+                if let Some(me) = weak.upgrade() {
+                    me.id_focused.set(false);
+                }
+                glib::Propagation::Proceed
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let pw2 = pw.clone();
+            eye.connect_clicked(move |b| {
+                let Some(me) = weak.upgrade() else { return };
+                let shown = !me.pw_revealed.get();
+                me.pw_revealed.set(shown);
+                b.set_label(if shown { "\u{f0209}" } else { "\u{f0208}" });
+                b.set_tooltip_text(Some(if shown { "Hide password" } else { "Show password" }));
+                mask();
+                pw2.grab_focus_without_selecting();
+            });
+        }
+        let submit = {
+            let weak = Rc::downgrade(self);
+            let ssid = n.ssid.clone();
+            let enterprise = n.enterprise;
+            move || {
+                let Some(me) = weak.upgrade() else { return };
+                let pass = me.pw_text.borrow().clone();
+                if pass.is_empty() || (enterprise && me.id_text.borrow().is_empty()) {
+                    return;
+                }
+                // WPA Enterprise goes through NetworkManager's own agent.
+                me.connect_with(&ssid, Some(pass));
+            }
+        };
+        let s2 = submit.clone();
+        pw.connect_activate(move |_| s2());
+        go.connect_clicked(move |_| submit());
+        {
+            let weak = Rc::downgrade(self);
+            cancel.connect_clicked(move |_| {
+                if let Some(me) = weak.upgrade() {
+                    me.close_prompt();
+                }
+            });
+        }
+        for e in [&pw, &id_field] {
+            let weak = Rc::downgrade(self);
+            e.connect_key_press_event(move |_, ev| {
                 if ev.keyval() == gdk::keys::constants::Escape {
                     if let Some(me) = weak.upgrade() {
-                        me.password_for.borrow_mut().clear();
-                        me.show_networks();
+                        me.close_prompt();
                     }
                     return glib::Propagation::Stop;
                 }
                 glib::Propagation::Proceed
             });
-            outer.pack_start(&prompt, false, false, 0);
-            let focus = if n.enterprise { id_field } else { pw };
-            glib::idle_add_local_once(move || focus.grab_focus());
         }
-        outer
+
+        let revealer = gtk::Revealer::new();
+        revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+        revealer.set_transition_duration(180);
+        revealer.add(&prompt);
+        // Growing can push the field past the list's bottom edge: scroll it in.
+        {
+            let scroller = self.scroller.clone();
+            revealer.connect_size_allocate(move |r, a| {
+                if !r.is_child_revealed() && !r.reveals_child() {
+                    return;
+                }
+                let Some((_, y)) = r.translate_coordinates(&scroller, 0, 0) else {
+                    return;
+                };
+                let adj = scroller.vadjustment();
+                let over = y + a.height() - scroller.allocated_height();
+                if over > 0 {
+                    adj.set_value(adj.value() + over as f64);
+                }
+            });
+        }
+        let fresh = *self.prompt_open.borrow() != n.ssid;
+        *self.prompt_open.borrow_mut() = n.ssid.clone();
+        revealer.set_reveal_child(!fresh);
+        if fresh {
+            let r = revealer.clone();
+            glib::idle_add_local_once(move || r.set_reveal_child(true));
+        }
+        let focus = if n.enterprise && (self.id_focused.get() || fresh) {
+            id_field
+        } else {
+            pw
+        };
+        glib::idle_add_local_once(move || {
+            focus.grab_focus_without_selecting();
+            focus.set_position(-1);
+        });
+        revealer
+    }
+
+    /// Forget what the prompt held (on connect, or once it's closed).
+    fn forget_prompt(&self) {
+        self.password_for.borrow_mut().clear();
+        self.pw_text.borrow_mut().clear();
+        self.id_text.borrow_mut().clear();
+        self.id_focused.set(false);
+        self.pw_revealed.set(false);
+        self.prompt_open.borrow_mut().clear();
+    }
+
+    /// Esc or ✕: the prompt slides shut, then the row is as it was.
+    fn close_prompt(self: &Rc<Self>) {
+        let ssid = self.password_for.borrow().clone();
+        if ssid.is_empty() {
+            return;
+        }
+        let revealer = self
+            .list
+            .children()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Box>().ok())
+            .flat_map(|b| b.children())
+            .find_map(|w| w.downcast::<gtk::Revealer>().ok());
+        if let Some(r) = &revealer {
+            r.set_reveal_child(false);
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(
+            Duration::from_millis(if revealer.is_some() { 190 } else { 0 }),
+            move || {
+                if let Some(me) = weak.upgrade() {
+                    if *me.password_for.borrow() == ssid {
+                        me.forget_prompt();
+                        me.show_networks();
+                    }
+                }
+            },
+        );
     }
 
     fn set_cursor(&self, c: Cursor) {
@@ -1850,13 +2193,14 @@ impl Network {
     }
 
     fn choose(self: &Rc<Self>, n: &Net) {
-        if self.action.borrow().is_some() {
+        if self.action.borrow().is_some() || *self.password_for.borrow() == n.ssid {
             return;
         }
         self.failure.borrow_mut().take();
         if n.connected {
             self.run_action(&n.ssid, "disconnect");
         } else if n.secure && !n.known {
+            self.forget_prompt();
             *self.password_for.borrow_mut() = n.ssid.clone();
             self.show_networks();
         } else {
@@ -1901,8 +2245,12 @@ impl Network {
 
     /// Connect: a saved profile first, else a new one (with the password given).
     fn connect_with(self: &Rc<Self>, ssid: &str, password: Option<String>) {
+        let switching = self.kind() != "disconnected";
+        self.switching.set(switching);
+        self.held_qr
+            .set(switching && self.qr_button.is_visible() && self.qr_button.is_sensitive());
         *self.action.borrow_mut() = Some((ssid.to_string(), "connect"));
-        self.password_for.borrow_mut().clear();
+        self.forget_prompt();
         self.show_networks();
         let (dev, s) = (self.dev.clone(), ssid.to_string());
         let weak = Rc::downgrade(self);
@@ -2181,6 +2529,39 @@ mod tests {
         assert_eq!(names, ["Home", "Work", "Cafe Free", "alpha"]);
         assert!(nets[0].connected && nets[0].known && nets[0].signal == 82);
         assert!(nets[1].enterprise && nets[1].secure && !nets[2].secure);
+    }
+
+    #[test]
+    fn bars_and_steady_rows() {
+        assert_eq!(wifi_icon(82), WIFI[4]);
+        assert_eq!(wifi_icon(60), WIFI[4]);
+        assert_eq!(wifi_icon(55), WIFI[3]);
+        assert_eq!(wifi_icon(40), WIFI[2]);
+        assert_eq!(wifi_icon(15), WIFI[1]);
+        assert_eq!(wifi_icon(14), WIFI[0]);
+        let net = |ssid: &str, known: bool, signal: i64| Net {
+            ssid: ssid.into(),
+            signal,
+            secure: true,
+            enterprise: false,
+            known,
+            connected: false,
+        };
+        // Omarchy's own case: held rows keep their order and readings.
+        let held = vec![net("Weak", false, 90), net("Strong", false, 10)];
+        let mut now = vec![
+            net("Fresh", false, 99),
+            net("Weak", false, 5),
+            net("Strong", false, 80),
+            net("Known", true, 5),
+        ];
+        sort_nets(&mut now, Some(&held));
+        let order: Vec<&str> = now.iter().map(|n| n.ssid.as_str()).collect();
+        assert_eq!(order, ["Known", "Weak", "Strong", "Fresh"]);
+        assert_eq!(now[1].signal, 90);
+        sort_nets(&mut now, None);
+        let order: Vec<&str> = now.iter().map(|n| n.ssid.as_str()).collect();
+        assert_eq!(order, ["Known", "Fresh", "Weak", "Strong"]);
     }
 
     #[test]

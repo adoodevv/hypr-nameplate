@@ -270,8 +270,7 @@ impl Bluetooth {
 
         let head = gtk::Overlay::new();
         let left = hbox(14);
-        let hero_icon = label(ON, &["om-display"]);
-        hero_icon.set_valign(gtk::Align::Center);
+        let hero_icon = super::hero_icon(ON);
         left.pack_start(&hero_icon, false, false, 0);
         let labels = vbox(2);
         labels.set_valign(gtk::Align::Center);
@@ -525,9 +524,11 @@ impl Bluetooth {
                 line.set_margin_bottom(gap);
                 self.list.pack_start(&line, false, false, 0);
             }
-            let section = vbox(10);
+            // Rows sit 4px apart, the header 10px above the first (Omarchy 4.6).
+            let section = vbox(4);
             let header = label(title, &["om-caption", "om-bold", "om-dim14"]);
             header.set_margin_top(2);
+            header.set_margin_bottom(6);
             section.pack_start(&header, false, false, 0);
             for d in devices.iter() {
                 let row = self.row(d, key, rows.len());

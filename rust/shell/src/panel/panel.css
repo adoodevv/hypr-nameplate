@@ -110,8 +110,6 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
 .np-popup button.np-chip.np-current { background-color: @selection; }
 .np-popup button.np-chip.np-current label { color: @accent; font-weight: bold; }
 .np-popup scale marks mark indicator { color: @muted; min-height: 4px; min-width: 1px; }
-.np-popup .np-agents-mark { font-size: 26pt; color: @fg; }
-.np-popup .np-agents-title { font-size: 13pt; font-weight: bold; color: @fg; }
 .np-popup .np-agents-phrase { font-size: 9pt; letter-spacing: 2px; color: @fg_dim; }
 .np-popup button.np-agents-add { background-color: @selection; padding: 10px 16px; }
 .np-popup button.np-agents-add label { font-size: 13pt; color: @accent; }
@@ -199,26 +197,54 @@ window.np-popup.np-bare { background-color: transparent; border: none; }
 .om button.om-action { padding: 0; min-width: 23px; min-height: 23px; }
 .om button.om-action label { font-size: 14px; }
 .om button.om-action:hover, .om button.om-action.om-cursor { background-color: alpha(@fg, 0.08); }
+.om button.om-action:disabled label { color: alpha(@fg, 0.3); }
 .om .om-faint { color: alpha(@fg, 0.6); }
 .om .om-urgent, .om .om-urgent label { color: @red; }
 /* Omarchy's bordered Button pills (DNS, Wi-Fi band): filled when in use */
 .om button.om-pill { padding: 8px 10px; border: 1px solid alpha(@fg, 0.4); }
 .om button.om-pill label { font-size: 11px; }
 .om button.om-pill label.om-title { font-size: 14px; }
+.om .om-lift1 { margin-top: -1px; }
+.om .om-gtk-drop { margin-top: 1px; margin-bottom: -2px; }
+/* Display 4.6: the screen picker's icons and Mirror | Extend, plain text with
+   no box: the current one in the accent, the rest dim until pointed at. */
+.om .om-pick { color: @om_dim155; }
+.om .om-pick.om-pick-hot { color: @fg; }
+.om .om-pick.om-pick-current { color: @accent; }
+.om .om-link { color: @om_dim155; }
+.om .om-link.om-link-hot { color: @fg; font-weight: bold; }
+.om .om-link.om-link-current { color: @accent; font-weight: bold; }
+.om .om-dim155 { color: @om_dim155; }
+/* The rotate menu: the popups' look, rows of 11px text with a check. */
+.om-menu { background-color: @bg; border: 1px solid @fg; padding: 4px; min-width: 140px; }
+.om-menu button.om-menu-row { background: none; border: none; box-shadow: none; padding: 5px 8px; border-radius: 0; }
+.om-menu button.om-menu-row label { font-size: 11px; color: @fg; }
+.om-menu button.om-menu-row:hover { background-color: alpha(@fg, 0.08); }
 /* Display: the scale presets are caption-sized, 4px in and 6px tall padding. */
 .om button.om-pill.om-scale { padding: 6px 4px; }
+/* Omarchy's four DNS cells split the row evenly, text centred: with the usual
+   10px sides "Cloudflare" asks for more than a quarter and widens the panel. */
+.om button.om-pill.om-dns { padding-left: 4px; padding-right: 4px; }
+.om button.om-pill.om-dns label { margin-bottom: -1px; }
 .om button.om-pill.om-scale label { font-size: 10px; }
 /* Power: GTK sets these lines a pixel taller than Qt does; take it back so the
    rows land where Omarchy's do. */
 .om .om-power-percent { margin-bottom: -1px; }
+/* Power: the history's hover tooltip (Omarchy's PanelToolTip): the background
+   in a 1px foreground border, 10px by 6px of room, 11px text, square. */
+label.om-tip { background-color: @bg; color: @fg; border: 1px solid @fg; padding: 6px 10px; font-size: 11px; }
 .om .om-power-stats { margin-top: -1px; }
 .om button.om-pill label.om-profile-icon { margin-bottom: -1px; }
 .om button.om-pill.om-active { background-color: alpha(@fg, 0.18); }
 .om button.om-pill:hover, .om button.om-pill.om-cursor { background-color: alpha(@fg, 0.08); border-color: alpha(@fg, 0.25); }
+/* The Wi-Fi prompt's cancel cross is a size down; the masked dots spaced. */
+.om button.om-action.om-action-small label { font-size: 11px; }
+.om entry.om-field.om-masked { letter-spacing: 3px; }
 .om button.om-action-big { min-width: 29px; min-height: 29px; }
 .om button.om-action-big label { font-size: 19px; }
 /* The lock (or, for a known network, the forget mark) at a network's right */
 .om button.om-lock { padding: 0; }
+.om button.om-lock.om-net-lock { padding-top: 1px; }
 .om button.om-lock:hover { background-color: transparent; }
 .om button.om-lock label { font-size: 13px; color: @om_dim14; }
 .om button.om-lock.om-forget-mark label { color: @red; }
