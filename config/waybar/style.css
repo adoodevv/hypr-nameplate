@@ -140,33 +140,8 @@ box:hover > #custom-keyboard-layout, box:hover > #custom-tray-chevron { backgrou
   background-clip: content-box;
   background-size: calc(100% - 2px) 2px, 100% 2px;
 }
-/* Nerd Font glyphs draw their ink right of the advance Waybar centres, by a
-   different amount per glyph (the loud speaker 3px, the quiet one none), so the
-   bar item names its shift ("ink1".."ink4", see bar::ink_shift) and the line
-   follows it, centred under the icon you see. The 21px slots are odd, so their
-   lines are placed in whole pixels rather than at 50%, which would blur them. */
-#custom-network.open.ink1, #custom-bluetooth.open.ink1, #custom-sound.open.ink1,
-#custom-battery.open.ink1, #custom-monitor.open.ink1, #custom-agents.open.ink1,
-#custom-media.open.ink1 {
-  background-position: calc(50% + 1px) 22px, calc(50% + 1px) 22px;
-}
-#custom-network.open.ink2, #custom-bluetooth.open.ink2, #custom-sound.open.ink2,
-#custom-battery.open.ink2, #custom-monitor.open.ink2, #custom-agents.open.ink2,
-#custom-media.open.ink2 {
-  background-position: calc(50% + 2px) 22px, calc(50% + 2px) 22px;
-}
-#custom-network.open.ink3, #custom-bluetooth.open.ink3, #custom-sound.open.ink3,
-#custom-battery.open.ink3, #custom-monitor.open.ink3, #custom-agents.open.ink3,
-#custom-media.open.ink3 {
-  background-position: calc(50% + 3px) 22px, calc(50% + 3px) 22px;
-}
-#custom-network.open.ink4, #custom-bluetooth.open.ink4, #custom-sound.open.ink4,
-#custom-battery.open.ink4, #custom-monitor.open.ink4, #custom-agents.open.ink4,
-#custom-media.open.ink4 {
-  background-position: calc(50% + 4px) 22px, calc(50% + 4px) 22px;
-}
-#custom-weather.open, #custom-worldclock.open { background-position: 6px 22px, 5px 22px; }
-#custom-weather.open.ink1, #custom-worldclock.open.ink1 { background-position: 7px 22px, 6px 22px; }
-#custom-weather.open.ink2, #custom-worldclock.open.ink2 { background-position: 8px 22px, 7px 22px; }
-#custom-weather.open.ink3, #custom-worldclock.open.ink3 { background-position: 9px 22px, 8px 22px; }
-#custom-weather.open.ink4, #custom-worldclock.open.ink4 { background-position: 10px 22px, 9px 22px; }
+/* Centred on the item's slot, the same box the hover wash fills, as Omarchy
+   centres it (slot width / 2, rounded down), not on where a glyph's ink
+   happens to fall. The 21px slots are odd, so their lines sit at whole pixels
+   (12px from x=4, its middle 10px from x=5) rather than at 50%, which would blur. */
+#custom-weather.open, #custom-worldclock.open { background-position: 5px 22px, 4px 22px; }

@@ -30,9 +30,9 @@ fn main() -> ExitCode {
         [] => {
             if collect::agents().iter().any(collect::installed) {
                 let open = nameplate::sys::open_panel().0 == "agents";
+                // The accent line under it while its panel shows.
                 let class = if open {
-                    // The robot glyph draws 2px right of its advance (bar::ink_shift).
-                    r#"["open","ink2"]"#
+                    r#"["open"]"#
                 } else {
                     "[]"
                 };
