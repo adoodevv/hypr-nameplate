@@ -36,7 +36,9 @@ fn main() -> ExitCode {
                 } else {
                     "[]"
                 };
-                format!("{{\"text\": \"\u{f16a3}\", \"tooltip\": \"\", \"class\": {class}}}")
+                // The robot drawn as Omarchy draws bar icons (bar::optical).
+                let text = nameplate::json::quote(&nameplate::bar::optical("\u{f16a3}"));
+                format!("{{\"text\": {text}, \"tooltip\": \"\", \"class\": {class}}}")
             } else {
                 String::new() // none installed: the item hides
             }

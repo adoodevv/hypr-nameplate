@@ -98,7 +98,8 @@
     "tooltip": false
   },
   "custom/tray-chevron": {
-    "format": "\uf053",
+    // Sized and centred as Omarchy draws bar icons (see bar::optical)
+    "format": "<span font_desc=\"14.85px\" line_height=\"16384\">\uf053</span>",
     "tooltip": false
   },
   "custom/monitor": {
@@ -181,8 +182,6 @@
     "exec": "exec ~/.config/nameplate/bin/nameplate bar media --watch",
     "return-type": "json",
     "format": "{}",
-    "escape": true,
-    "max-length": 4,
     "tooltip": false,
     // Omarchy's media widget: play/pause; right: the player; middle: next; scroll: prev/next
     "on-click": "playerctl play-pause",

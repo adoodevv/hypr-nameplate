@@ -94,6 +94,10 @@ tooltip {
 #indicators .on.recording, #indicators .on.mic { color: @red; }
 #custom-ind-balance { min-width: 105px; padding: 0; }
 
+/* An icon the font draws a pixel high of Omarchy's centre goes a pixel down
+   (bar::nudge): 2px of padding over it moves its middle by one. */
+.nudge-down { padding-top: 2px; }
+
 /* Tray: tucked behind the chevron; hovering it slides the app icons out */
 #custom-tray-chevron { color: @fg_dim; min-width: 21px; }
 #tray { padding: 0 6px; }

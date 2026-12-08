@@ -48,10 +48,13 @@ impl Item {
         if self.hidden {
             return String::new();
         }
-        let classes: Vec<String> = self.classes.iter().map(|c| json::quote(c)).collect();
+        let mut classes: Vec<String> = self.classes.iter().map(|c| json::quote(c)).collect();
+        if let Some(n) = nudge(&self.text) {
+            classes.push(json::quote(n));
+        }
         format!(
             "{{\"text\": {}, \"tooltip\": {}, \"class\": [{}]}}",
-            json::quote(&self.text),
+            json::quote(&optical(&self.text)),
             json::quote(&self.tooltip),
             classes.join(",")
         )
@@ -361,6 +364,119 @@ fn weather() -> Item {
 /// Omarchy's world clock: a globe; a click opens the clocks (the worldclock panel).
 fn worldclock() -> Item {
     Item::new("\u{f01e7}", "World clock", &[]).open_when("worldclock", "")
+}
+
+// ------------------------------------------------------------ bar icons --
+//
+// Omarchy draws every bar icon the same size and centred on its ink
+// (Ui/OpticalGlyph.qml): scaled so the ink is 12px on its longer side, then
+// placed so the middle of what you see is the middle of the slot. Nerd Font
+// icons spill past the box GTK centres (most to the right, up to 3px) and come
+// in all sizes, so each icon here goes out as Pango markup: at the size that
+// makes its ink 12px, with a blank beside it as wide as twice the ink's offset
+// so the ink lands in the middle. Its line is held to Omarchy's 16px canvas so
+// no icon can stretch the bar. (Measured from JetBrainsMono Nerd Font's
+// outlines, then checked on waybar: every icon within half a pixel.)
+
+/// (glyph, font px that makes its ink 12px, how far right its ink must move).
+const OPTICAL: &[(char, f32, f32)] = &[
+    ('\u{e302}', 10.95, -2.72),
+    ('\u{e308}', 10.91, -2.73),
+    ('\u{e30a}', 10.96, -2.71),
+    ('\u{e30d}', 13.82, -1.85),
+    ('\u{e313}', 11.88, -2.44),
+    ('\u{e318}', 14.18, -1.74),
+    ('\u{e31a}', 14.18, -1.74),
+    ('\u{e31d}', 14.18, -1.74),
+    ('\u{e327}', 13.27, -1.93),
+    ('\u{e32b}', 20.73, 0.00),
+    ('\u{e32e}', 13.76, -1.87),
+    ('\u{e333}', 13.70, -1.89),
+    ('\u{e33d}', 14.17, -1.75),
+    ('\u{e346}', 10.01, -3.00),
+    ('\u{e3ad}', 14.12, -1.76),
+    ('\u{eee8}', 11.55, -2.54),
+    ('\u{ef59}', 12.99, -2.10),
+    ('\u{f021}', 13.87, -1.84),
+    ('\u{f026}', 14.84, 0.00),
+    ('\u{f027}', 14.84, -1.54),
+    ('\u{f028}', 10.40, -2.88),
+    ('\u{f053}', 14.85, 0.00),
+    ('\u{f31b}', 12.82, -2.15),
+    ('\u{f0079}', 14.42, 0.00),
+    ('\u{f007a}', 14.42, 0.00),
+    ('\u{f007b}', 14.42, 0.00),
+    ('\u{f007c}', 14.42, 0.00),
+    ('\u{f007d}', 14.42, 0.00),
+    ('\u{f007e}', 14.42, 0.00),
+    ('\u{f007f}', 14.42, 0.00),
+    ('\u{f0080}', 14.42, 0.00),
+    ('\u{f0081}', 14.42, 0.00),
+    ('\u{f0082}', 14.42, 0.00),
+    ('\u{f0085}', 13.71, -1.89),
+    ('\u{f0086}', 13.71, -1.89),
+    ('\u{f0087}', 13.71, -1.89),
+    ('\u{f0088}', 13.71, -1.89),
+    ('\u{f0089}', 13.71, -1.89),
+    ('\u{f008a}', 13.71, -1.89),
+    ('\u{f008b}', 13.71, -1.89),
+    ('\u{f009b}', 13.51, -1.86),
+    ('\u{f00af}', 14.42, 0.00),
+    ('\u{f00b1}', 14.42, -1.08),
+    ('\u{f00b2}', 14.42, -0.49),
+    ('\u{f01e7}', 14.42, -1.67),
+    ('\u{f0200}', 14.42, -1.67),
+    ('\u{f029a}', 14.42, -1.67),
+    ('\u{f02cb}', 15.15, -1.14),
+    ('\u{f032a}', 14.42, -1.67),
+    ('\u{f036d}', 15.15, -1.14),
+    ('\u{f0379}', 13.07, -2.08),
+    ('\u{f037a}', 12.00, -2.40),
+    ('\u{f03e4}', 20.62, 0.00),
+    ('\u{f0425}', 16.95, -0.58),
+    ('\u{f04c5}', 14.42, -1.67),
+    ('\u{f050e}', 13.82, -1.69),
+    ('\u{f075a}', 15.17, -1.45),
+    ('\u{f089c}', 13.71, -1.89),
+    ('\u{f089d}', 13.71, -1.89),
+    ('\u{f089e}', 13.71, -1.89),
+    ('\u{f091f}', 12.37, -2.29),
+    ('\u{f0922}', 12.37, -2.29),
+    ('\u{f0925}', 12.37, -2.29),
+    ('\u{f0928}', 12.37, -2.29),
+    ('\u{f092b}', 12.37, -2.29),
+    ('\u{f092e}', 12.37, -2.29),
+    ('\u{f092f}', 12.37, -2.29),
+    ('\u{f0ec2}', 14.42, -1.67),
+    ('\u{f16a3}', 13.07, -2.08),
+];
+
+/// An icon drawn the Omarchy way; anything else as it is.
+pub fn optical(text: &str) -> String {
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return text.to_string();
+    };
+    let Some(&(_, px, dx)) = OPTICAL.iter().find(|(g, _, _)| *g == c) else {
+        return text.to_string();
+    };
+    let glyph = format!("<span font_desc=\"{px}px\" line_height=\"16384\">{c}</span>");
+    if dx.abs() < 0.25 {
+        return glyph;
+    }
+    // A space is 0.6 of its size wide; half its width moves the icon.
+    let pad = format!("<span font_desc=\"{:.2}px\"> </span>", 2.0 * dx.abs() / 0.6);
+    if dx < 0.0 {
+        glyph + &pad
+    } else {
+        pad + &glyph
+    }
+}
+
+/// Icons the font draws a pixel high of where Omarchy centres them get a
+/// class that lowers them (style.css).
+fn nudge(text: &str) -> Option<&'static str> {
+    matches!(text, "\u{e302}").then_some("nudge-down")
 }
 
 // ------------------------------------------------------------- indicators --
@@ -689,6 +805,23 @@ fn updates() -> Item {
 }
 
 #[cfg(test)]
+mod optical_tests {
+    use super::*;
+
+    #[test]
+    fn icons_go_out_sized_and_centred() {
+        // The loud speaker's ink sits right of its box: it gets a blank after it.
+        let m = optical("\u{f028}");
+        assert!(m.starts_with("<span font_desc=\"10.4px\" line_height=\"16384\">"));
+        assert!(m.ends_with("> </span>"));
+        // Text, and glyphs not in the table, pass through.
+        assert_eq!(optical("Saturday 14:24"), "Saturday 14:24");
+        assert_eq!(optical("x"), "x");
+        assert_eq!(nudge("\u{e302}"), Some("nudge-down"));
+    }
+}
+
+#[cfg(test)]
 mod indicator_tests {
     use super::*;
 
@@ -724,10 +857,11 @@ mod tests {
 
     #[test]
     fn json_line_matches_the_old_scripts() {
-        let it = Item::new("\u{f0928}", "", &["wifi", "", "open"]);
+        // (Icons go out as markup, see optical_tests; the line's shape is this.)
+        let it = Item::new("EN", "", &["wifi", "", "open"]);
         assert_eq!(
             it.to_json(),
-            "{\"text\": \"\u{f0928}\", \"tooltip\": \"\", \"class\": [\"wifi\",\"open\"]}"
+            "{\"text\": \"EN\", \"tooltip\": \"\", \"class\": [\"wifi\",\"open\"]}"
         );
         assert_eq!(Item::hidden().to_json(), "");
     }
